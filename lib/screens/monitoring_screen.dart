@@ -1,15 +1,17 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import '../models/auth_session.dart';
 import '../models/emergency_contact.dart';
-import '../services/notification_service.dart';
+import '../models/monitoring_records.dart';
+import '../services/anxiety_engine.dart';
 import 'contacts_screen.dart';
 
 // Konstanta demo (dipercepat agar mudah didemonstrasikan).
-const int kSessionLimitSeconds = 120; // mewakili batas 1 jam versi gratis
+const int kSessionLimitSeconds = 180; // mewakili batas 1 jam versi gratis
 const int kAlertCountdownSeconds = 10; // mewakili jeda 30 detik
-const int kCooldownSeconds = 15; // jeda sebelum peringatan baru
-const double kThreshold = 70; // ambang skor kecemasan simulasi
+const int kCooldownSeconds = 20; // jeda sebelum peringatan baru
+const double kThreshold = 70; // ambang skor pada mode simulasi
 
 class MonitoringScreen extends StatefulWidget {
   const MonitoringScreen({super.key});
@@ -21,6 +23,12 @@ class MonitoringScreen extends StatefulWidget {
 class _MonitoringScreenState extends State<MonitoringScreen> {
   final _rand = Random();
   Timer? _timer;
+
+  // Mesin sensor (null = mode simulasi acak).
+  AnxietyEngine? _engine;
+  EngineSnapshot? _snap;
+  bool _useSensors = true;
+  bool _starting = false;
 
   bool _active = false;
   bool _finished = false;
@@ -41,6 +49,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _engine?.stop();
     super.dispose();
   }
 
@@ -54,9 +63,44 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     _log.insert(0, '[${_fmt(_elapsed)}] $text');
   }
 
-  void _start() {
-    if (EmergencyContact.all.isEmpty) return;
+  bool get _sensorMode => _engine != null;
+
+  Future<void> _start() async {
+    if (EmergencyContact.all.isEmpty || _starting) return;
+    setState(() => _starting = true);
+
+    AnxietyEngine? engine;
+    if (_useSensors) {
+      engine = AnxietyEngine(onUpdate: _onEngineUpdate);
+      bool ok = false;
+      try {
+        ok = await engine.start();
+      } catch (_) {
+        ok = false;
+      }
+      if (!ok) {
+        await engine.stop();
+        if (!mounted) return;
+        setState(() => _starting = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Izin mikrofon ditolak atau mikrofon tidak tersedia. '
+              'Pemantauan tidak dimulai. Izinkan mikrofon, atau matikan '
+              '"Gunakan sensor perangkat" untuk mode simulasi.'),
+          duration: Duration(seconds: 6),
+        ));
+        return;
+      }
+    }
+
+    if (!mounted) {
+      await engine?.stop();
+      return;
+    }
+
     setState(() {
+      _engine = engine;
+      _snap = null;
+      _starting = false;
       _active = true;
       _finished = false;
       _elapsed = 0;
@@ -69,14 +113,53 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       _alerts = 0;
       _falseAlarms = 0;
       _sent = 0;
-      _addLog('Sesi dimulai (simulasi).');
+      _addLog(engine == null
+          ? 'Sesi dimulai (mode simulasi).'
+          : 'Sesi dimulai (sensor mikrofon dan gerak). Kalibrasi baseline '
+              '${AnxietyEngine.calibrationSeconds} detik.');
     });
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
+  void _onEngineUpdate(EngineSnapshot s) {
+    if (!mounted || !_active) return;
+    setState(() {
+      _snap = s;
+      if (s.composite != null) {
+        _score = s.composite!;
+        _scores.add(_score);
+      }
+      if (s.status == EngineStatus.detected &&
+          _countdown == null &&
+          _cooldown == 0) {
+        _triggerAlert();
+      }
+    });
+  }
+
   void _stop(String reason) {
+    if (!_active) return;
     _timer?.cancel();
+    final engine = _engine;
+    _engine = null;
+    engine?.stop();
+
+    final avg = _scores.isEmpty
+        ? 0.0
+        : _scores.reduce((a, b) => a + b) / _scores.length;
+    final peak =
+        _scores.isEmpty ? 0.0 : _scores.reduce((a, b) => a > b ? a : b);
+    SessionHistory.add(SessionRecord(
+      start: DateTime.now().subtract(Duration(seconds: _elapsed)),
+      durationSeconds: _elapsed,
+      average: avg,
+      peak: peak,
+      alerts: _alerts,
+      falseAlarms: _falseAlarms,
+      sent: _sent,
+      endReason: reason,
+    ));
     setState(() {
       _active = false;
       _finished = true;
@@ -93,8 +176,8 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       if (_countdown != null) {
         _countdown = _countdown! - 1;
         if (_countdown! <= 0) _sendNotification();
-      } else if (_elapsed % 2 == 0) {
-        // Skor simulasi: acak, cenderung kembali ke nilai rendah.
+      } else if (_engine == null && _elapsed % 2 == 0) {
+        // Mode simulasi: skor acak, cenderung kembali ke nilai rendah.
         _score += (25 - _score) * 0.1 + (_rand.nextDouble() * 16 - 8);
         _score = _score.clamp(5, 100).toDouble();
         _scores.add(_score);
@@ -115,7 +198,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     setState(() {
       _score = 88;
       _scores.add(_score);
-      _addLog('Lonjakan kecemasan disimulasikan (skor 88).');
+      _addLog('Uji alur peringatan secara manual (skor 88).');
       _triggerAlert();
     });
   }
@@ -123,7 +206,9 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   void _triggerAlert() {
     _alerts++;
     _countdown = kAlertCountdownSeconds;
-    _addLog('Skor tinggi terdeteksi. Hitung mundur dimulai.');
+    _addLog(_sensorMode
+        ? 'Skor gabungan sensor tinggi dan bertahan. Hitung mundur dimulai.'
+        : 'Skor tinggi terdeteksi. Hitung mundur dimulai.');
   }
 
   void _cancelAlert() {
@@ -133,49 +218,77 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       _score = 30;
       _highStreak = 0;
       _cooldown = kCooldownSeconds;
+      _engine?.resetSustain();
       _addLog('Pengguna membatalkan: dicatat sebagai alarm palsu.');
     });
   }
 
   void _sendNotification() {
     final name = _userName();
+    final names = EmergencyContact.all.map((c) => c.name).toList();
     for (final c in EmergencyContact.all) {
       _addLog('[SIMULASI] Notifikasi ke ${c.name} (${c.relation}): '
           '"$name menunjukkan tanda kecemasan. Mohon dihubungi."');
     }
+    AlertStore.add(AlertEvent(
+      patientName: name,
+      time: DateTime.now(),
+      score: _score,
+      contactNames: names,
+    ));
+    _addLog('Peringatan tersimpan dan bisa dilihat di halaman Partner '
+        '(simulasi satu perangkat).');
     _sent += EmergencyContact.all.length;
     _countdown = null;
     _highStreak = 0;
     _cooldown = kCooldownSeconds;
-
-    // Kirim push notification FCM nyata ke kontak yang memiliki token.
-    NotificationService.sendAnxietyAlert().then((successCount) {
-      if (!mounted) return;
-      if (successCount > 0) {
-        setState(() => _addLog(
-            '[FCM] Notifikasi push terkirim ke $successCount kontak.'));
-      } else {
-        setState(() => _addLog(
-            '[FCM] Tidak ada kontak dengan token FCM terdaftar.'));
-      }
-    });
+    _engine?.resetSustain();
   }
 
-  String _userName() => 'Pengguna NaDy';
+  String _userName() => AuthSession.name ?? 'Pengguna NaDy';
+
+  bool get _scoreAvailable => !_sensorMode || _snap?.composite != null;
 
   Color _scoreColor() {
+    if (!_scoreAvailable) return Colors.grey;
+    if (_sensorMode) {
+      if (_score >= AnxietyEngine.detectThreshold) return Colors.red;
+      if (_score >= AnxietyEngine.watchThreshold) return Colors.orange;
+      return Colors.green;
+    }
     if (_score >= kThreshold) return Colors.red;
     if (_score >= 50) return Colors.orange;
     return Colors.green;
   }
 
-  Widget _banner() => Container(
+  String _statusText(EngineSnapshot s) {
+    switch (s.status) {
+      case EngineStatus.calibrating:
+        return 'Kalibrasi baseline (${s.calibrationLeft} dtk): tetap tenang '
+            'dan bicara santai';
+      case EngineStatus.insufficientData:
+        return 'Data belum cukup (butuh minimal 2 sumber data)';
+      case EngineStatus.normal:
+        return 'Normal';
+      case EngineStatus.watchful:
+        return 'Waspada';
+      case EngineStatus.detected:
+        return 'Tanda kecemasan terdeteksi';
+    }
+  }
+
+  Widget _banner(bool sensor) => Container(
         width: double.infinity,
         color: Colors.amber.shade50,
         padding: const EdgeInsets.all(8),
-        child: const Text(
-          'Simulasi prototype: skor acak, bukan deteksi AI atau diagnosis medis.',
-          style: TextStyle(fontSize: 12),
+        child: Text(
+          sensor
+              ? 'Prototype: deteksi berbasis aturan sederhana dari mikrofon dan '
+                  'gerak, belum tervalidasi klinis, bukan diagnosis medis. '
+                  'Audio tidak direkam atau disimpan.'
+              : 'Mode simulasi: skor acak, bukan deteksi sensor atau diagnosis '
+                  'medis.',
+          style: const TextStyle(fontSize: 12),
           textAlign: TextAlign.center,
         ),
       );
@@ -207,6 +320,53 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     );
   }
 
+  Widget _historyCard() {
+    final sessions = SessionHistory.records;
+    final alerts = AlertStore.events;
+    if (sessions.isEmpty && alerts.isEmpty) return const SizedBox.shrink();
+    const small = TextStyle(fontSize: 12);
+    const label = TextStyle(fontSize: 12, color: Colors.black54);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: _card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Riwayat',
+                style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            if (alerts.isNotEmpty) ...[
+              const Text('Peringatan ke orang terdekat', style: label),
+              for (final a in alerts.take(5))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    '${formatClock(a.time)} • skor ${a.score.toStringAsFixed(0)}'
+                    ' • ${a.response.label}',
+                    style: small,
+                  ),
+                ),
+              const SizedBox(height: 8),
+            ],
+            if (sessions.isNotEmpty) ...[
+              const Text('Sesi sebelumnya', style: label),
+              for (final s in sessions.take(5))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    '${formatClock(s.start)} • ${_fmt(s.durationSeconds)}'
+                    ' • rata-rata ${s.average.toStringAsFixed(0)}'
+                    ' • ${s.alerts} peringatan',
+                    style: small,
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _idleView() {
     final hasContacts = EmergencyContact.all.isNotEmpty;
     return _card(
@@ -218,7 +378,27 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
           const SizedBox(height: 8),
           Text('Versi gratis dibatasi 1 jam per sesi '
               '(dipercepat jadi ${_fmt(kSessionLimitSeconds)} untuk demo).'),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Gunakan sensor perangkat'),
+            subtitle: const Text(
+                'Mikrofon dan gerak (akselerometer). Jika dimatikan, skor '
+                'acak (mode simulasi).'),
+            value: _useSensors,
+            onChanged: (v) => setState(() => _useSensors = v),
+          ),
+          if (_useSensors)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text(
+                '30 detik pertama dipakai untuk kalibrasi: tetap tenang dan '
+                'berbicara santai. Pegang ponsel di tangan agar gerak '
+                'terbaca. Ekspresi wajah belum aktif.',
+                style: TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+            ),
+          const SizedBox(height: 4),
           if (!hasContacts) ...[
             const Text(
               'Belum ada kontak darurat. Tambahkan minimal 1 kontak '
@@ -243,12 +423,95 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                icon: const Icon(Icons.play_arrow),
+                icon: _starting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.play_arrow),
                 label: const Text('Mulai sesi'),
-                onPressed: _start,
+                onPressed: _starting ? null : _start,
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _sourceRow(SourceReading r) {
+    final score = r.score;
+    final available = score != null;
+    Color color = Colors.grey;
+    if (score != null) {
+      color = score >= 60
+          ? Colors.red
+          : (score >= 40 ? Colors.orange : Colors.green);
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(r.title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 13)),
+              ),
+              Text(
+                score != null ? score.toStringAsFixed(0) : 'tidak tersedia',
+                style: TextStyle(
+                    color: color, fontWeight: FontWeight.bold, fontSize: 12),
+              ),
+            ],
+          ),
+          if (score != null) ...[
+            const SizedBox(height: 4),
+            LinearProgressIndicator(
+              value: score / 100,
+              minHeight: 5,
+              color: color,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ],
+          const SizedBox(height: 2),
+          Text(r.detail,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: available ? Colors.black54 : Colors.black38)),
+        ],
+      ),
+    );
+  }
+
+  Widget _sourcesCard() {
+    final s = _snap;
+    if (!_sensorMode) return const SizedBox.shrink();
+    if (s == null) {
+      return _card(
+        child: const Text(
+          'Menyiapkan sensor... hasil pertama muncul sekitar 2 detik.',
+          style: TextStyle(fontSize: 12),
+        ),
+      );
+    }
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_statusText(s),
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 2),
+          Text(
+            'Sumber data aktif: ${s.availableSources} dari 4'
+            '${s.lowAccuracy ? ' • akurasi rendah (baseline belum lengkap atau bising)' : ''}',
+            style: const TextStyle(fontSize: 11, color: Colors.black54),
+          ),
+          const Divider(height: 20),
+          for (final r in s.sources) _sourceRow(r),
         ],
       ),
     );
@@ -261,20 +524,25 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         _card(
           child: Column(
             children: [
-              const Text('Pemantauan aktif (simulasi)',
-                  style: TextStyle(fontWeight: FontWeight.bold)),
+              Text(
+                  _sensorMode
+                      ? 'Pemantauan aktif (sensor)'
+                      : 'Pemantauan aktif (simulasi)',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               Text('Sisa waktu: ${_fmt(remaining < 0 ? 0 : remaining)}'),
               const SizedBox(height: 16),
-              Text(_score.toStringAsFixed(0),
+              Text(_scoreAvailable ? _score.toStringAsFixed(0) : '--',
                   style: TextStyle(
                       fontSize: 56,
                       fontWeight: FontWeight.bold,
                       color: _scoreColor())),
-              const Text('Skor kecemasan simulasi (0-100)'),
+              Text(_sensorMode
+                  ? 'Skor gabungan sensor (0-100)'
+                  : 'Skor kecemasan simulasi (0-100)'),
               const SizedBox(height: 12),
               LinearProgressIndicator(
-                value: _score / 100,
+                value: _scoreAvailable ? _score / 100 : 0,
                 minHeight: 10,
                 color: _scoreColor(),
                 borderRadius: BorderRadius.circular(8),
@@ -283,13 +551,15 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
           ),
         ),
         const SizedBox(height: 12),
+        _sourcesCard(),
+        if (_sensorMode) const SizedBox(height: 12),
         if (_countdown != null)
           _card(
             color: Colors.red.shade50,
             child: Column(
               children: [
                 const Text(
-                  'Kami mendeteksi tanda kecemasan (simulasi).',
+                  'Kami mendeteksi tanda kecemasan.',
                   style: TextStyle(fontWeight: FontWeight.bold),
                   textAlign: TextAlign.center,
                 ),
@@ -313,7 +583,8 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
             Expanded(
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.warning_amber),
-                label: const Text('Simulasikan lonjakan'),
+                label: Text(
+                    _sensorMode ? 'Uji alur peringatan' : 'Simulasikan lonjakan'),
                 onPressed: _simulateSpike,
               ),
             ),
@@ -344,7 +615,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Hasil sesi (simulasi)',
+              const Text('Hasil sesi',
                   style:
                       TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
@@ -359,9 +630,9 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
               Text('Notifikasi simulasi terkirim: $_sent'),
               const SizedBox(height: 12),
               const Text(
-                'Hasil ini hanya simulasi dan bukan diagnosis medis. '
-                'Jika kamu merasa tidak baik-baik saja, hubungi orang '
-                'terdekat atau tenaga profesional.',
+                'Hasil ini bukan diagnosis medis. Jika kamu merasa tidak '
+                'baik-baik saja, hubungi orang terdekat atau tenaga '
+                'profesional.',
                 style: TextStyle(fontSize: 12),
               ),
               const SizedBox(height: 12),
@@ -370,7 +641,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
                 child: FilledButton.icon(
                   icon: const Icon(Icons.refresh),
                   label: const Text('Mulai sesi baru'),
-                  onPressed: _start,
+                  onPressed: _starting ? null : _start,
                 ),
               ),
             ],
@@ -386,6 +657,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bannerSensor = _active ? _sensorMode : _useSensors;
     return PopScope(
       canPop: !_active,
       onPopInvokedWithResult: (didPop, _) {
@@ -398,7 +670,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         appBar: AppBar(title: const Text('Sesi Monitoring')),
         body: Column(
           children: [
-            _banner(),
+            _banner(bannerSensor),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.all(16),
@@ -409,6 +681,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
                     _finishedView()
                   else
                     _idleView(),
+                  if (!_active) _historyCard(),
                 ],
               ),
             ),
