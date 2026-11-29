@@ -6,9 +6,18 @@ enum PartnerResponse {
 
   final String label;
   const PartnerResponse(this.label);
+
+  static PartnerResponse fromName(String? value) {
+    for (final item in PartnerResponse.values) {
+      if (item.name == value) return item;
+    }
+    return PartnerResponse.none;
+  }
 }
 
 class AlertEvent {
+  final String? alertId;
+  final String? patientUid;
   final String patientName;
   final DateTime time;
   final double score;
@@ -16,6 +25,8 @@ class AlertEvent {
   PartnerResponse response;
 
   AlertEvent({
+    this.alertId,
+    this.patientUid,
     required this.patientName,
     required this.time,
     required this.score,

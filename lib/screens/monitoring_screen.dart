@@ -1,17 +1,24 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import '../config/app_config.dart';
 import '../models/auth_session.dart';
 import '../models/emergency_contact.dart';
 import '../models/monitoring_records.dart';
 import '../services/anxiety_engine.dart';
+import '../services/emergency_contact_service.dart';
 import 'contacts_screen.dart';
 
-// Konstanta demo (dipercepat agar mudah didemonstrasikan).
-const int kSessionLimitSeconds = 180; // mewakili batas 1 jam versi gratis
-const int kAlertCountdownSeconds = 10; // mewakili jeda 30 detik
+const int kSessionLimitSeconds = 3600; // batas 1 jam versi gratis
+const int kSessionReminderBeforeSeconds = 300; // pengingat 5 menit sebelum berakhir
+const int kAlertCountdownSeconds = 30; // jeda pembatalan 30 detik
 const int kCooldownSeconds = 20; // jeda sebelum peringatan baru
 const double kThreshold = 70; // ambang skor pada mode simulasi
+String get _backendBaseUrl => AppConfig.backendBaseUrl;
 
 class MonitoringScreen extends StatefulWidget {
   const MonitoringScreen({super.key});
@@ -23,6 +30,8 @@ class MonitoringScreen extends StatefulWidget {
 class _MonitoringScreenState extends State<MonitoringScreen> {
   final _rand = Random();
   Timer? _timer;
+  StreamSubscription<List<EmergencyContact>>? _contactsSub;
+  List<EmergencyContact> _activeContacts = [];
 
   // Mesin sensor (null = mode simulasi acak).
   AnxietyEngine? _engine;
@@ -45,9 +54,148 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   int _alerts = 0;
   int _falseAlarms = 0;
   int _sent = 0;
+  String? _lastAlertId;
+  String? _partnerResponseText;
+  bool _isPro = false;
+  bool _reminderShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenActiveContacts();
+    unawaited(_loadUserSubscriptionAndHistory());
+  }
+
+  Future<void> _loadUserSubscriptionAndHistory() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      final db = FirebaseFirestore.instance;
+      final userRef = db.collection('users').doc(user.uid);
+
+      final userSnap = await userRef.get();
+      final sub = userSnap.data()?['subscriptionStatus']
+              ?.toString()
+              .toLowerCase() ??
+          'free';
+
+      final sessionsSnap = await userRef
+          .collection('monitoring_sessions')
+          .orderBy('createdAt', descending: true)
+          .limit(5)
+          .get();
+
+      final alertsSnap = await userRef
+          .collection('alert_logs')
+          .orderBy('createdAt', descending: true)
+          .limit(5)
+          .get();
+
+      final loadedSessions = sessionsSnap.docs.map((doc) {
+        final d = doc.data();
+        final startTs = d['start'];
+        final start = startTs is Timestamp
+            ? startTs.toDate()
+            : DateTime.tryParse(d['startIso']?.toString() ?? '') ??
+                DateTime.now();
+        return SessionRecord(
+          start: start,
+          durationSeconds: (d['durationSeconds'] as num?)?.toInt() ?? 0,
+          average: (d['average'] as num?)?.toDouble() ?? 0.0,
+          peak: (d['peak'] as num?)?.toDouble() ?? 0.0,
+          alerts: (d['alerts'] as num?)?.toInt() ?? 0,
+          falseAlarms: (d['falseAlarms'] as num?)?.toInt() ?? 0,
+          sent: (d['sent'] as num?)?.toInt() ?? 0,
+          endReason: d['endReason']?.toString() ?? '',
+        );
+      }).toList();
+
+      final loadedAlerts = alertsSnap.docs.map((doc) {
+        final d = doc.data();
+        return AlertEvent(
+          alertId: doc.id,
+          patientUid: d['patientUid']?.toString(),
+          patientName: d['patientName']?.toString() ?? 'Pengguna NaDy',
+          time: DateTime.tryParse(d['createdAtIso']?.toString() ?? '') ??
+              DateTime.now(),
+          score: (d['score'] as num?)?.toDouble() ?? 0.0,
+          contactNames: const [],
+          response: PartnerResponse.fromName(
+            d['lastResponseStatus']?.toString(),
+          ),
+        );
+      }).toList();
+
+      if (!mounted) return;
+      setState(() {
+        _isPro = sub == 'pro';
+        if (loadedSessions.isNotEmpty) {
+          SessionHistory.records
+            ..clear()
+            ..addAll(loadedSessions);
+        }
+        if (loadedAlerts.isNotEmpty) {
+          AlertStore.events
+            ..clear()
+            ..addAll(loadedAlerts);
+        }
+      });
+    } catch (e) {
+      debugPrint('Gagal memuat status langganan/riwayat sesi: $e');
+    }
+  }
+
+  Future<void> _saveSessionToFirestore(SessionRecord record) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .collection('monitoring_sessions')
+          .add({
+        'start': Timestamp.fromDate(record.start),
+        'startIso': record.start.toIso8601String(),
+        'durationSeconds': record.durationSeconds,
+        'average': record.average,
+        'peak': record.peak,
+        'alerts': record.alerts,
+        'falseAlarms': record.falseAlarms,
+        'sent': record.sent,
+        'endReason': record.endReason,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('Gagal menyimpan riwayat sesi ke Firestore: $e');
+    }
+  }
+
+  void _listenActiveContacts() {
+    if (FirebaseAuth.instance.currentUser == null) return;
+    try {
+      _contactsSub = EmergencyContactService().watchContacts().listen(
+        (contacts) {
+          if (!mounted) return;
+          setState(() {
+            _activeContacts = contacts
+                .where((c) => c.status == 'accepted' && c.isActive)
+                .toList();
+          });
+        },
+        onError: (e) {
+          debugPrint('Gagal memuat kontak darurat aktif: $e');
+        },
+      );
+    } catch (e) {
+      debugPrint('Tidak dapat memantau kontak darurat: $e');
+    }
+  }
 
   @override
   void dispose() {
+    _contactsSub?.cancel();
     _timer?.cancel();
     _engine?.stop();
     super.dispose();
@@ -66,7 +214,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   bool get _sensorMode => _engine != null;
 
   Future<void> _start() async {
-    if (EmergencyContact.all.isEmpty || _starting) return;
+    if (_activeContacts.isEmpty || _starting) return;
     setState(() => _starting = true);
 
     AnxietyEngine? engine;
@@ -113,6 +261,9 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       _alerts = 0;
       _falseAlarms = 0;
       _sent = 0;
+      _lastAlertId = null;
+      _partnerResponseText = null;
+      _reminderShown = false;
       _addLog(engine == null
           ? 'Sesi dimulai (mode simulasi).'
           : 'Sesi dimulai (sensor mikrofon dan gerak). Kalibrasi baseline '
@@ -150,7 +301,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         : _scores.reduce((a, b) => a + b) / _scores.length;
     final peak =
         _scores.isEmpty ? 0.0 : _scores.reduce((a, b) => a > b ? a : b);
-    SessionHistory.add(SessionRecord(
+    final record = SessionRecord(
       start: DateTime.now().subtract(Duration(seconds: _elapsed)),
       durationSeconds: _elapsed,
       average: avg,
@@ -159,7 +310,9 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       falseAlarms: _falseAlarms,
       sent: _sent,
       endReason: reason,
-    ));
+    );
+    SessionHistory.add(record);
+    unawaited(_saveSessionToFirestore(record));
     setState(() {
       _active = false;
       _finished = true;
@@ -187,9 +340,32 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       }
     });
 
+    // Pengingat sebelum sesi gratis berakhir (5 menit terakhir).
+    if (!_isPro &&
+        !_reminderShown &&
+        _elapsed >= kSessionLimitSeconds - kSessionReminderBeforeSeconds) {
+      _reminderShown = true;
+      setState(() {
+        _addLog('Pengingat: sesi gratis akan berakhir dalam 5 menit.');
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pengingat: sesi gratis tersisa 5 menit lagi.'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
+
     // Sesi gratis berakhir hanya jika tidak ada peringatan yang sedang berjalan.
-    if (_elapsed >= kSessionLimitSeconds && _countdown == null) {
-      _stop('Batas versi gratis tercapai');
+    if (!_isPro && _elapsed >= kSessionLimitSeconds && _countdown == null) {
+      _stop('Batas versi gratis (1 jam) tercapai');
+      return;
+    }
+
+    if (_lastAlertId != null &&
+        _partnerResponseText == null &&
+        _elapsed % 5 == 0) {
+      unawaited(_checkPartnerResponse(_lastAlertId!));
     }
   }
 
@@ -225,24 +401,113 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
 
   void _sendNotification() {
     final name = _userName();
-    final names = EmergencyContact.all.map((c) => c.name).toList();
-    for (final c in EmergencyContact.all) {
-      _addLog('[SIMULASI] Notifikasi ke ${c.name} (${c.relation}): '
-          '"$name menunjukkan tanda kecemasan. Mohon dihubungi."');
+    final currentScore = _score;
+    final contactsSnapshot = List<EmergencyContact>.from(_activeContacts);
+    final names = contactsSnapshot.map((c) => c.name).toList();
+
+    for (final c in contactsSnapshot) {
+      _addLog('Mengirim peringatan FCM ke ${c.name} (${c.relation})...');
     }
+
     AlertStore.add(AlertEvent(
       patientName: name,
       time: DateTime.now(),
-      score: _score,
+      score: currentScore,
       contactNames: names,
     ));
-    _addLog('Peringatan tersimpan dan bisa dilihat di halaman Partner '
-        '(simulasi satu perangkat).');
-    _sent += EmergencyContact.all.length;
+
+    _sent += contactsSnapshot.length;
     _countdown = null;
     _highStreak = 0;
     _cooldown = kCooldownSeconds;
     _engine?.resetSustain();
+
+    unawaited(_dispatchEmergencyFcm(currentScore));
+  }
+
+  Future<void> _dispatchEmergencyFcm(double score) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      final idToken = await user?.getIdToken();
+
+      if (idToken == null || idToken.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _addLog('Gagal kirim FCM: sesi login tidak ditemukan.');
+        });
+        return;
+      }
+
+      final response = await http
+          .post(
+            Uri.parse('$_backendBaseUrl/api/alerts/trigger'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: jsonEncode({'score': score}),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      final body = jsonDecode(response.body);
+      final msg = body is Map ? body['message']?.toString() : null;
+
+      if (!mounted) return;
+      setState(() {
+        if (response.statusCode == 200 &&
+            body is Map &&
+            body['success'] == true) {
+          _lastAlertId = body['alertId']?.toString();
+          _partnerResponseText = null;
+          _addLog(msg ?? 'Notifikasi FCM berhasil dikirim ke Partner.');
+        } else {
+          _addLog(msg ?? 'Gagal mengirim FCM (${response.statusCode}).');
+        }
+      });
+    } catch (e) {
+      debugPrint('Error memicu peringatan FCM ke backend: $e');
+      if (!mounted) return;
+      setState(() {
+        _addLog('Error koneksi saat mengirim FCM ke backend.');
+      });
+    }
+  }
+
+  Future<void> _checkPartnerResponse(String alertId) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      final idToken = await user?.getIdToken();
+      if (idToken == null || idToken.isEmpty) return;
+
+      final response = await http
+          .get(
+            Uri.parse('$_backendBaseUrl/api/alerts/patient/$alertId'),
+            headers: {
+              'Authorization': 'Bearer $idToken',
+              'Content-Type': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+
+      if (response.statusCode != 200) return;
+
+      final body = jsonDecode(response.body);
+      if (body is! Map || body['success'] != true) return;
+      final status = body['status'];
+      if (status is! Map) return;
+
+      final label = status['lastResponseLabel']?.toString();
+      final responder = status['lastResponderName']?.toString() ?? 'Partner';
+      if (label == null || label.isEmpty) return;
+
+      if (!mounted) return;
+      setState(() {
+        _partnerResponseText = '$responder: $label';
+        _addLog('Respons Partner ($responder): $label.');
+      });
+    } catch (e) {
+      debugPrint('Gagal memeriksa respons Partner: $e');
+    }
   }
 
   String _userName() => AuthSession.name ?? 'Pengguna NaDy';
@@ -368,7 +633,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   }
 
   Widget _idleView() {
-    final hasContacts = EmergencyContact.all.isNotEmpty;
+    final hasContacts = _activeContacts.isNotEmpty;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -376,8 +641,12 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
           const Text('Mulai sesi pemantauan',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          Text('Versi gratis dibatasi 1 jam per sesi '
-              '(dipercepat jadi ${_fmt(kSessionLimitSeconds)} untuk demo).'),
+          Text(
+            _isPro
+                ? 'Paket Pro aktif: pemantauan berjalan 24/7 tanpa batas waktu.'
+                : 'Versi gratis dibatasi ${_fmt(kSessionLimitSeconds)} (1 jam) '
+                    'per sesi, dengan pengingat 5 menit sebelum berakhir.',
+          ),
           const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -401,8 +670,8 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
           const SizedBox(height: 4),
           if (!hasContacts) ...[
             const Text(
-              'Belum ada kontak darurat. Tambahkan minimal 1 kontak '
-              'sebelum memulai sesi.',
+              'Belum ada kontak darurat aktif. Tambahkan dan tunggu Partner '
+              'menerima undangan sebelum memulai sesi.',
               style: TextStyle(color: Colors.red),
             ),
             const SizedBox(height: 12),
@@ -418,7 +687,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
               ),
             ),
           ] else ...[
-            Text('Kontak darurat: ${EmergencyContact.all.length} orang'),
+            Text('Kontak darurat aktif: ${_activeContacts.length} orang'),
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,

@@ -36,11 +36,12 @@ dependencies:
   cupertino_icons: ^1.0.8
   firebase_core: ^5.0.0
   firebase_messaging: ^17.0.0
-  http: ^1.2.0
+  http: ^1.6.0
   firebase_auth: ^7.0.1
   google_sign_in: ^7.2.0
   record: ^7.1.2
   sensors_plus: ^7.1.1
+  cloud_firestore: ^7.1.0
 
 dev_dependencies:
   flutter_test:
