@@ -5,16 +5,20 @@ const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
 const path = require("path");
 
+const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
 const serviceAccountPath = process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
 
-if (!serviceAccountPath) {
+let serviceAccount;
+if (serviceAccountJson) {
+    serviceAccount = JSON.parse(serviceAccountJson);
+} else if (serviceAccountPath) {
+    const resolvedPath = path.resolve(serviceAccountPath);
+    serviceAccount = require(resolvedPath);
+} else {
     throw new Error(
-        "FIREBASE_SERVICE_ACCOUNT_PATH belum diatur di .env"
+        "FIREBASE_SERVICE_ACCOUNT_JSON atau FIREBASE_SERVICE_ACCOUNT_PATH belum diatur di .env"
     );
 }
-
-const resolvedPath = path.resolve(serviceAccountPath);
-const serviceAccount = require(resolvedPath);
 
 const app = getApps().length === 0
     ? initializeApp({

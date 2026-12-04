@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:record/record.dart';
 import 'package:sensors_plus/sensors_plus.dart';
+import 'face_monitor.dart';
 
 /// Sumber sinyal yang dipakai mesin deteksi (mengacu UC-008 sampai UC-012).
 enum SourceId { voiceTone, speechRate, breathing, movement, face }
@@ -93,11 +94,11 @@ class AnxietyEngine {
   static const double movingActivity = 1.5;
 
   static const Map<SourceId, double> _baseWeight = {
-    SourceId.voiceTone: 0.30,
-    SourceId.speechRate: 0.20,
-    SourceId.breathing: 0.25,
-    SourceId.movement: 0.25,
-    SourceId.face: 0.0, // belum diimplementasikan
+    SourceId.voiceTone: 0.25,
+    SourceId.speechRate: 0.15,
+    SourceId.breathing: 0.20,
+    SourceId.movement: 0.20,
+    SourceId.face: 0.20,
   };
 
   // Nilai awal umum bila baseline pengguna belum terbentuk (akurasi rendah).
@@ -113,6 +114,7 @@ class AnxietyEngine {
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _audioSub;
   StreamSubscription<UserAccelerometerEvent>? _accelSub;
+  final FaceMonitor _faceMonitor = FaceMonitor();
   Timer? _timer;
 
   final List<int> _bytes = [];
@@ -162,6 +164,7 @@ class AnxietyEngine {
     } catch (_) {
       // Sensor gerak tidak tersedia: sumber gerakan ditandai "tidak tersedia".
     }
+    unawaited(_faceMonitor.start());
     _clock
       ..reset()
       ..start();
@@ -176,6 +179,7 @@ class AnxietyEngine {
     _timer?.cancel();
     await _audioSub?.cancel();
     await _accelSub?.cancel();
+    await _faceMonitor.stop();
     try {
       await _recorder?.stop();
     } catch (_) {}
@@ -489,12 +493,17 @@ class AnxietyEngine {
     final wRate = _baseWeight[SourceId.speechRate]!;
     final wBreath = _baseWeight[SourceId.breathing]! * (moving ? 0.3 : 1.0);
     final wMove = _baseWeight[SourceId.movement]!;
+    final wFace = _baseWeight[SourceId.face]!;
+
+    final double? sFace = _calibrated ? _faceMonitor.currentScore : null;
+    final String dFace = _faceMonitor.currentDetail;
 
     final parts = <(double, double)>[];
     if (sVoice != null) parts.add((sVoice, wVoice));
     if (sRate != null) parts.add((sRate, wRate));
     if (sBreath != null) parts.add((sBreath, wBreath));
     if (sMove != null) parts.add((sMove, wMove));
+    if (sFace != null) parts.add((sFace, wFace));
 
     EngineStatus status;
     double? composite;
@@ -553,12 +562,12 @@ class AnxietyEngine {
           detail: dMove,
           score: sMove,
           weight: wMove),
-      const SourceReading(
+      SourceReading(
           id: SourceId.face,
           title: 'Ekspresi wajah',
-          detail: 'Belum diimplementasikan (tahap berikutnya: kamera)',
-          score: null,
-          weight: 0),
+          detail: dFace,
+          score: sFace,
+          weight: wFace),
     ];
 
     onUpdate(EngineSnapshot(

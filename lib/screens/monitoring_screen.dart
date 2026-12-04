@@ -662,8 +662,8 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
               padding: EdgeInsets.only(bottom: 8),
               child: Text(
                 '30 detik pertama dipakai untuk kalibrasi: tetap tenang dan '
-                'berbicara santai. Pegang ponsel di tangan agar gerak '
-                'terbaca. Ekspresi wajah belum aktif.',
+                'berbicara santai. Pegang ponsel di tangan agar gerak dan '
+                'ekspresi wajah terbaca (tanpa menyimpan foto/rekaman).',
                 style: TextStyle(fontSize: 12, color: Colors.black54),
               ),
             ),
@@ -775,7 +775,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
               style: const TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 2),
           Text(
-            'Sumber data aktif: ${s.availableSources} dari 4'
+            'Sumber data aktif: ${s.availableSources} dari ${s.sources.length}'
             '${s.lowAccuracy ? ' • akurasi rendah (baseline belum lengkap atau bising)' : ''}',
             style: const TextStyle(fontSize: 11, color: Colors.black54),
           ),
