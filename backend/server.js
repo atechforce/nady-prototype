@@ -44,6 +44,23 @@ app.get("/", (req, res) => {
     });
 });
 
+const CRISIS_PATTERNS = [
+    /bunuh\s*diri/i,
+    /akhiri\s*hidup/i,
+    /menyakiti\s*diri/i,
+    /melukai\s*diri/i,
+    /ingin\s*mati/i,
+    /pengen\s*mati/i,
+    /tidak\s*ingin\s*hidup/i,
+    /gak\s*mau\s*hidup/i,
+    /self[\s-]*harm/i,
+    /suicide/i,
+];
+
+function isCrisisMessage(text) {
+    return CRISIS_PATTERNS.some((pattern) => pattern.test(text));
+}
+
 // Endpoint chatbot
 app.post("/api/chat", async (req, res) => {
     try {
@@ -53,6 +70,20 @@ app.post("/api/chat", async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "Pesan tidak boleh kosong.",
+            });
+        }
+
+        if (isCrisisMessage(message)) {
+            return res.json({
+                success: true,
+                isCrisis: true,
+                reply:
+                    "Aku mendengar kamu sedang berada dalam kondisi yang sangat berat, dan keselamatanmu adalah yang paling penting saat ini. Kamu tidak sendirian.\n\n" +
+                    "Tolong segera hubungi bantuan profesional atau orang terdekat yang kamu percaya:\n" +
+                    "• Layanan Darurat Nasional: 112\n" +
+                    "• Layanan Kesehatan / Kemenkes (SEJIWA / Halo Kemenkes): 119 ext. 8 atau 1500-567\n" +
+                    "• Hubungi keluarga, sahabat, atau kontak daruratmu di menu Kontak.\n\n" +
+                    "Jika kamu merasa tidak aman sekarang, segera dekati orang terdekat atau pergi ke IGD rumah sakit terdekat.",
             });
         }
 
@@ -264,11 +295,12 @@ app.post(
     verifyFirebaseToken,
     async (req, res) => {
         try {
-            const { score } = req.body ?? {};
+            const { score, location } = req.body ?? {};
 
             const result = await sendEmergencyAlertToActiveContacts({
                 patientUid: req.user.uid,
                 score,
+                location,
             });
 
             return res.status(200).json(result);
@@ -417,6 +449,147 @@ app.post("/api/notifications/send", async (req, res) => {
     }
 });
 
+
+// ======================================
+// PAYMENT GATEWAY SANDBOX (MIDTRANS / DEMO)
+// ======================================
+app.post(
+    "/api/payments/create-transaction",
+    verifyFirebaseToken,
+    async (req, res) => {
+        try {
+            const { plan = "monthly" } = req.body ?? {};
+            const isYearly = plan === "yearly";
+            const amount = isYearly ? 249000 : 29000;
+            const planLabel = isYearly
+                ? "NaDy Pro Tahunan (24/7)"
+                : "NaDy Pro Bulanan (24/7)";
+            const orderId = `NADY-${req.user.uid.slice(0, 6).toUpperCase()}-${Date.now()}`;
+            const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
+
+            if (serverKey) {
+                const authHeader = Buffer.from(`${serverKey}:`).toString(
+                    "base64"
+                );
+                const snapRes = await fetch(
+                    "https://app.sandbox.midtrans.com/snap/v1/transactions",
+                    {
+                        method: "POST",
+                        headers: {
+                            Accept: "application/json",
+                            "Content-Type": "application/json",
+                            Authorization: `Basic ${authHeader}`,
+                        },
+                        body: JSON.stringify({
+                            transaction_details: {
+                                order_id: orderId,
+                                gross_amount: amount,
+                            },
+                            item_details: [
+                                {
+                                    id: `nady-pro-${plan}`,
+                                    price: amount,
+                                    quantity: 1,
+                                    name: planLabel,
+                                },
+                            ],
+                            customer_details: {
+                                email: req.user.email || undefined,
+                            },
+                        }),
+                    }
+                );
+
+                const snapData = await snapRes.json();
+                if (!snapRes.ok) {
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            snapData.error_messages?.join(", ") ||
+                            "Gagal membuat transaksi Midtrans Sandbox.",
+                    });
+                }
+
+                return res.status(200).json({
+                    success: true,
+                    mode: "midtrans_sandbox",
+                    orderId,
+                    amount,
+                    plan,
+                    snapToken: snapData.token,
+                    redirectUrl: snapData.redirect_url,
+                });
+            }
+
+            // Mode Sandbox Demo (jika MIDTRANS_SERVER_KEY belum diset di .env)
+            return res.status(200).json({
+                success: true,
+                mode: "sandbox_demo",
+                orderId,
+                amount,
+                plan,
+                redirectUrl: null,
+            });
+        } catch (error) {
+            console.error("Create Payment Error:", error.message);
+            return res.status(500).json({
+                success: false,
+                message: "Gagal memproses pembuatan transaksi.",
+            });
+        }
+    }
+);
+
+app.post(
+    "/api/payments/verify-sandbox",
+    verifyFirebaseToken,
+    async (req, res) => {
+        try {
+            const { orderId, plan = "monthly", amount = 29000 } = req.body ?? {};
+            if (!orderId || typeof orderId !== "string") {
+                return res.status(400).json({
+                    success: false,
+                    message: "Order ID tidak valid.",
+                });
+            }
+
+            const { db } = require("./firebase_admin");
+            const nowIso = new Date().toISOString();
+
+            const userRef = db.collection("users").doc(req.user.uid);
+            await Promise.all([
+                userRef.set(
+                    {
+                        subscriptionStatus: "pro",
+                        subscriptionPlan: plan,
+                        subscriptionUpdatedAt: nowIso,
+                    },
+                    { merge: true }
+                ),
+                userRef.collection("payment_receipts").doc(orderId).set({
+                    orderId,
+                    plan,
+                    amount,
+                    status: "paid_sandbox",
+                    paidAtIso: nowIso,
+                }),
+            ]);
+
+            return res.status(200).json({
+                success: true,
+                subscriptionStatus: "pro",
+                orderId,
+                message: "Paket Pro 24/7 berhasil diaktifkan (Sandbox)!",
+            });
+        } catch (error) {
+            console.error("Verify Payment Error:", error);
+            return res.status(500).json({
+                success: false,
+                message: `Gagal memverifikasi pembayaran sandbox: ${error.message}`,
+            });
+        }
+    }
+);
 
 // Pemeriksaan daftar route Express
 const registeredRoutes = app.router.stack

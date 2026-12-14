@@ -1,8 +1,11 @@
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../models/emergency_contact.dart';
 import '../services/emergency_contact_service.dart';
+import 'subscription_screen.dart';
 
 class ContactsScreen extends StatefulWidget {
   const ContactsScreen({super.key});
@@ -16,6 +19,57 @@ class _ContactsScreenState extends State<ContactsScreen> {
       EmergencyContactService();
 
   Future<void> _showAddDialog() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      try {
+        final userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(user.uid)
+            .get();
+        final sub = userDoc.data()?['subscriptionStatus']
+                ?.toString()
+                .toLowerCase() ??
+            'free';
+        if (sub != 'pro') {
+          final contacts = await _contactService.watchContacts().first;
+          if (contacts.length >= 2) {
+            if (!mounted) return;
+            await showDialog<void>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Batas Kontak Akun Gratis'),
+                content: const Text(
+                  'Akun Gratis dibatasi maksimal 2 kontak darurat. Upgrade ke Paket Pro (24/7) untuk menambah lebih banyak kontak.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Nanti'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SubscriptionScreen(),
+                        ),
+                      );
+                    },
+                    child: const Text('Upgrade Pro'),
+                  ),
+                ],
+              ),
+            );
+            return;
+          }
+        }
+      } catch (e) {
+        debugPrint('Gagal cek batas kontak: $e');
+      }
+    }
+
+    if (!mounted) return;
     final result = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {

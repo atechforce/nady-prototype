@@ -139,6 +139,7 @@ const INVALID_TOKEN_CODES = new Set([
 async function sendEmergencyAlertToActiveContacts({
     patientUid,
     score = 0,
+    location = null,
 }) {
     if (!patientUid || typeof patientUid !== "string") {
         const err = new Error("UID Patient tidak valid.");
@@ -245,11 +246,19 @@ async function sendEmergencyAlertToActiveContacts({
         const invalidTokens = [];
 
         for (const token of tokens) {
+            const locationUrl =
+                location && typeof location.mapsUrl === "string"
+                    ? location.mapsUrl
+                    : "";
+            const bodyText = locationUrl
+                ? `${patientName} menunjukkan tanda kecemasan (skor ${roundedScore}). Lokasi: ${locationUrl}`
+                : `${patientName} menunjukkan tanda kecemasan (skor ${roundedScore}). Mohon segera hubungi.`;
+
             try {
                 await sendPushNotification({
                     token,
                     title: "Peringatan Darurat NaDy",
-                    body: `${patientName} menunjukkan tanda kecemasan (skor ${roundedScore}). Mohon segera hubungi.`,
+                    body: bodyText,
                     data: {
                         type: "emergency_alert",
                         alertId,
@@ -258,6 +267,15 @@ async function sendEmergencyAlertToActiveContacts({
                         score: String(roundedScore),
                         time: nowIso,
                         contactNames: contactName,
+                        locationUrl,
+                        latitude:
+                            location?.latitude != null
+                                ? String(location.latitude)
+                                : "",
+                        longitude:
+                            location?.longitude != null
+                                ? String(location.longitude)
+                                : "",
                     },
                 });
                 contactSent++;
@@ -306,6 +324,7 @@ async function sendEmergencyAlertToActiveContacts({
         patientUid,
         patientName,
         score: roundedScore,
+        location: location || null,
         partnerUids,
         responses: {},
         sentContacts,
@@ -321,6 +340,44 @@ async function sendEmergencyAlertToActiveContacts({
         alertRef.set(alertPayload),
         patientRef.collection("alert_logs").doc(alertId).set(alertPayload),
     ]);
+
+    // Timer eskalasi otomatis (UC-013 alt 3a): jika dalam 2 menit belum ada respons,
+    // kirim pengingat eskalasi ke seluruh kontak aktif.
+    setTimeout(async () => {
+        try {
+            const latestSnap = await alertRef.get();
+            if (!latestSnap.exists) return;
+            const latestData = latestSnap.data();
+            if (latestData.lastResponseStatus) return;
+
+            for (const pUid of partnerUids) {
+                const uSnap = await db.collection("users").doc(pUid).get();
+                const tokens =
+                    uSnap.exists && Array.isArray(uSnap.data().fcmTokens)
+                        ? uSnap.data().fcmTokens
+                        : [];
+                for (const token of tokens) {
+                    try {
+                        await sendPushNotification({
+                            token,
+                            title: "Pengingat Eskalasi Darurat NaDy",
+                            body: `Belum ada respons untuk ${patientName} (skor ${roundedScore}). Mohon segera periksa.`,
+                            data: {
+                                type: "emergency_alert",
+                                alertId,
+                                patientUid,
+                                patientName,
+                                score: String(roundedScore),
+                                escalationTimeout: "true",
+                            },
+                        });
+                    } catch (_) {}
+                }
+            }
+        } catch (err) {
+            console.error("Escalation Timeout Error:", err.message);
+        }
+    }, 120000);
 
     return {
         success: totalSent > 0,
@@ -466,6 +523,60 @@ async function respondToEmergencyAlert({
         ),
     ]);
 
+    // Eskalasi otomatis jika Partner memilih "Tidak bisa sekarang" (unavailable).
+    const escalatedTo = [];
+    if (responseType === "unavailable" && alertData.patientUid) {
+        const existingResponses = alertData.responses || {};
+        const contactsSnap = await db
+            .collection("users")
+            .doc(alertData.patientUid)
+            .collection("emergency_contacts")
+            .where("status", "==", "accepted")
+            .where("isActive", "==", true)
+            .get();
+
+        for (const doc of contactsSnap.docs) {
+            const c = doc.data();
+            const nextUid = c.partnerUid;
+            if (
+                !nextUid ||
+                nextUid === partnerUid ||
+                existingResponses[nextUid]
+            ) {
+                continue;
+            }
+            const nextUserSnap = await db.collection("users").doc(nextUid).get();
+            const tokens =
+                nextUserSnap.exists &&
+                Array.isArray(nextUserSnap.data().fcmTokens)
+                    ? nextUserSnap.data().fcmTokens
+                    : [];
+            for (const token of tokens) {
+                try {
+                    await sendPushNotification({
+                        token,
+                        title: "Eskalasi Darurat NaDy",
+                        body: `${partnerName} sedang tidak bisa merespons. ${alertData.patientName || "Patient"} membutuhkan bantuan segera.`,
+                        data: {
+                            type: "emergency_alert",
+                            alertId: alertId.trim(),
+                            patientUid: alertData.patientUid,
+                            patientName: alertData.patientName || "Pengguna NaDy",
+                            score: String(alertData.score || 0),
+                            escalatedFrom: partnerName,
+                        },
+                    });
+                } catch (err) {
+                    console.error(
+                        `Gagal eskalasi FCM ke ${nextUid}:`,
+                        err.message
+                    );
+                }
+            }
+            escalatedTo.push(c.name || nextUid);
+        }
+    }
+
     return {
         success: true,
         alertId: alertId.trim(),
@@ -473,7 +584,11 @@ async function respondToEmergencyAlert({
         responseLabel: label,
         partnerName,
         updatedAtIso,
-        message: `Respons "${label}" berhasil disimpan.`,
+        escalatedTo,
+        message:
+            escalatedTo.length > 0
+                ? `Respons "${label}" berhasil disimpan dan dieskalasikan ke ${escalatedTo.join(", ")}.`
+                : `Respons "${label}" berhasil disimpan.`,
     };
 }
 

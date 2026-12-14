@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../data/education_data.dart';
 import '../models/education_material.dart';
+import 'chatbot_screen.dart';
 
 class EducationScreen extends StatelessWidget {
   const EducationScreen({super.key});
@@ -71,6 +73,50 @@ class EducationDetailScreen extends StatelessWidget {
                 'tenaga profesional.',
                 style: TextStyle(fontSize: 13),
               ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final prefs = await SharedPreferences.getInstance();
+                      final saved =
+                          prefs.getStringList('offline_materials') ?? [];
+                      if (!saved.contains(material.title)) {
+                        saved.add(material.title);
+                        await prefs.setStringList('offline_materials', saved);
+                      }
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Materi tersimpan untuk dibaca offline.'),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.download_done),
+                    label: const Text('Simpan Offline'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => ChatbotScreen(
+                            initialPrompt:
+                                'Tolong jelaskan lebih sederhana tentang "${material.title}": ${material.summary}',
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.auto_awesome),
+                    label: const Text('Jelaskan lagi'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

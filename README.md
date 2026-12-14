@@ -19,19 +19,19 @@ NaDy dirancang untuk membantu penderita gangguan kecemasan: memberi edukasi, men
 
 | No | Fitur | Status | Keterangan | Acuan SRS |
 |----|-------|--------|------------|-----------|
-| 1 | Profil pengguna | Berfungsi (data lokal) | Lihat dan ubah nama, usia, email, riwayat kondisi. Ada validasi input. | Dari use case SDD, bukan FR SRS |
-| 2 | Edukasi anxiety | Berfungsi | 5 materi: teknik napas, grounding, serangan panik, kapan ke profesional, cara mendampingi. | FR-04 |
-| 3 | Chatbot | Demo | Jawaban berbasis kata kunci, bukan AI/LLM. Ada penanganan kata krisis (mengarahkan ke bantuan). | FR-05, FR-15 |
-| 4 | Kontak darurat | Sebagian | Tambah, tampil, hapus, dengan validasi dan penolakan nomor ganda. Belum ada edit, prioritas, dan undangan verifikasi. | FR-02, FR-03 (sebagian) |
-| 5 | Sesi monitoring | Simulasi | Mulai/akhiri sesi, timer batas versi gratis, skor acak, hitung mundur peringatan, tombol "Saya baik-baik saja", notifikasi simulasi ke kontak, ringkasan hasil. | FR-01, FR-07, FR-12, FR-13 (simulasi) |
-| 6 | Uji notifikasi FCM | Eksperimen (branch `fcm-experiment`) | Menampilkan token perangkat dan menerima notifikasi dari Firebase Console. | Mengarah ke FR-13, FR-14 |
+| 1 | Autentikasi & Peran | Berfungsi | Login Google via Firebase Auth, pemisahan peran Patient & Partner. | FR-01 |
+| 2 | Profil pengguna & Langganan | Berfungsi (Firestore) | Lihat dan ubah nama, usia, email, riwayat kondisi, serta upgrade Pro (`subscription_screen.dart`, simulasi checkout). | FR-06 (simulasi bayar) |
+| 3 | Edukasi anxiety | Berfungsi | 5 materi: teknik napas, grounding, serangan panik, kapan ke profesional, cara mendampingi. | FR-04 |
+| 4 | Chatbot AI | Berfungsi (Backend Gemini) | Terhubung ke backend Express + Google Gemini (`backend/server.js`) dengan fallback lokal & penanganan kata krisis. | FR-05, FR-15 |
+| 5 | Kontak darurat | Berfungsi (Firestore + Backend) | Undang Partner via email, terima/tolak undangan, batas kontak Free (1) & Pro (10). | FR-02, FR-03 |
+| 6 | Sesi monitoring & Sensor | Berfungsi (On-device) | Mikrofon (nada, kecepatan bicara, napas), akselerometer (`sensors_plus`), kamera depan (`FaceMonitor` + ML Kit), kalibrasi 30 detik, background service, batas 1 jam Free + pengingat 5 menit. | FR-01, FR-07 s/d FR-12 |
+| 7 | Notifikasi FCM Patient–Partner | Berfungsi (End-to-end) | Countdown 30 detik, pengiriman FCM ke kontak aktif, respons Partner persisten di Firestore. | FR-13, FR-14 |
 
-### Belum diimplementasikan
+### Belum diimplementasikan (di luar cakupan prototype)
 
-- FR-06 langganan premium dan pembayaran
-- FR-08 sampai FR-11 analisis ekspresi wajah, nada bicara, kecepatan bicara, dan jeda napas (kamera dan mikrofon)
-- FR-14 penerimaan dan respons notifikasi oleh kontak (hanya sebagian lewat uji FCM)
-- Pemantauan latar belakang (background service)
+- Integrasi Payment Gateway sungguhan (Midtrans/Xendit/Play Billing) untuk FR-06
+- SMS fallback otomatis (membutuhkan layanan SMS berbayar seperti Twilio)
+- Validasi klinis model AI medis (deteksi menggunakan aturan heuristik + ML Kit on-device)
 
 ## 3. Batasan prototype (jujur)
 

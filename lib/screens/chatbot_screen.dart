@@ -21,7 +21,9 @@ class _Message {
 enum _Mode { unknown, ai, offline }
 
 class ChatbotScreen extends StatefulWidget {
-  const ChatbotScreen({super.key});
+  final String? initialPrompt;
+
+  const ChatbotScreen({super.key, this.initialPrompt});
 
   @override
   State<ChatbotScreen> createState() => _ChatbotScreenState();
@@ -42,6 +44,12 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   void initState() {
     super.initState();
     _resetConversation(notify: false);
+    if (widget.initialPrompt != null &&
+        widget.initialPrompt!.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _controller.text = widget.initialPrompt!.trim();
+      });
+    }
   }
 
   @override

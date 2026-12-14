@@ -4,12 +4,15 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import '../config/app_config.dart';
 import '../models/auth_session.dart';
 import '../models/emergency_contact.dart';
 import '../models/monitoring_records.dart';
 import '../services/anxiety_engine.dart';
+import '../services/background_monitoring_service.dart';
 import '../services/emergency_contact_service.dart';
 import 'contacts_screen.dart';
 
@@ -198,6 +201,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     _contactsSub?.cancel();
     _timer?.cancel();
     _engine?.stop();
+    unawaited(BackgroundMonitoringService.stop());
     super.dispose();
   }
 
@@ -271,6 +275,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     });
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    unawaited(BackgroundMonitoringService.start());
   }
 
   void _onEngineUpdate(EngineSnapshot s) {
@@ -295,6 +300,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     final engine = _engine;
     _engine = null;
     engine?.stop();
+    unawaited(BackgroundMonitoringService.stop());
 
     final avg = _scores.isEmpty
         ? 0.0
@@ -425,7 +431,71 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     unawaited(_dispatchEmergencyFcm(currentScore));
   }
 
+  Future<Map<String, dynamic>?> _getCurrentLocationPayload() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return null;
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return null;
+      }
+
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 5),
+        ),
+      );
+      return {
+        'latitude': pos.latitude,
+        'longitude': pos.longitude,
+        'mapsUrl': 'https://maps.google.com/?q=${pos.latitude},${pos.longitude}',
+      };
+    } catch (e) {
+      debugPrint('Gagal mengambil lokasi GPS: $e');
+      return null;
+    }
+  }
+
+  Future<void> _triggerSmsFallback(
+    double score,
+    Map<String, dynamic>? location,
+  ) async {
+    final targetContact = _activeContacts.where((c) => c.phone.trim().isNotEmpty).firstOrNull;
+    if (targetContact == null) return;
+
+    final locText = location != null && location['mapsUrl'] != null
+        ? ' Lokasi: ${location['mapsUrl']}'
+        : '';
+    final message =
+        'DARURAT NaDy: Saya terdeteksi mengalami tanda kecemasan (skor ${score.round()}). Mohon segera hubungi saya.$locText';
+    final smsUri = Uri(
+      scheme: 'sms',
+      path: targetContact.phone.trim(),
+      queryParameters: {'body': message},
+    );
+
+    try {
+      if (await canLaunchUrl(smsUri)) {
+        await launchUrl(smsUri);
+        if (mounted) {
+          setState(() {
+            _addLog('Fallback SMS dibuka untuk ${targetContact.name}.');
+          });
+        }
+      }
+    } catch (e) {
+      debugPrint('Gagal membuka fallback SMS: $e');
+    }
+  }
+
   Future<void> _dispatchEmergencyFcm(double score) async {
+    Map<String, dynamic>? location;
     try {
       final user = FirebaseAuth.instance.currentUser;
       final idToken = await user?.getIdToken();
@@ -438,6 +508,8 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         return;
       }
 
+      location = await _getCurrentLocationPayload();
+
       final response = await http
           .post(
             Uri.parse('$_backendBaseUrl/api/alerts/trigger'),
@@ -445,7 +517,10 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $idToken',
             },
-            body: jsonEncode({'score': score}),
+            body: jsonEncode({
+              'score': score,
+              'location': ?location,
+            }),
           )
           .timeout(const Duration(seconds: 10));
 
@@ -468,8 +543,9 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       debugPrint('Error memicu peringatan FCM ke backend: $e');
       if (!mounted) return;
       setState(() {
-        _addLog('Error koneksi saat mengirim FCM ke backend.');
+        _addLog('Error koneksi saat mengirim FCM. Mencoba fallback SMS...');
       });
+      await _triggerSmsFallback(score, location);
     }
   }
 
@@ -936,7 +1012,32 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Sesi Monitoring')),
+        appBar: AppBar(
+          title: const Text('Sesi Monitoring'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Chip(
+                avatar: Icon(
+                  _isPro ? Icons.workspace_premium : Icons.timer_outlined,
+                  size: 16,
+                  color: _isPro ? Colors.amber.shade900 : Colors.grey.shade700,
+                ),
+                label: Text(
+                  _isPro ? 'PRO 24/7' : 'FREE',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                    color:
+                        _isPro ? Colors.amber.shade900 : Colors.grey.shade800,
+                  ),
+                ),
+                backgroundColor:
+                    _isPro ? Colors.amber.shade100 : Colors.grey.shade200,
+              ),
+            ),
+          ],
+        ),
         body: Column(
           children: [
             _banner(bannerSensor),
