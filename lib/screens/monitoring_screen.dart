@@ -47,6 +47,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   String _endReason = '';
 
   int _elapsed = 0;
+  DateTime? _startedAt;
   double _score = 20;
   int _highStreak = 0;
   int _cooldown = 0;
@@ -61,6 +62,8 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   String? _partnerResponseText;
   bool _isPro = false;
   bool _reminderShown = false;
+  EngineStatus? _lastEngineStatus;
+  bool? _lastNoisyState;
 
   @override
   void initState() {
@@ -256,6 +259,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       _active = true;
       _finished = false;
       _elapsed = 0;
+      _startedAt = DateTime.now();
       _score = 20;
       _highStreak = 0;
       _cooldown = 0;
@@ -268,6 +272,8 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
       _lastAlertId = null;
       _partnerResponseText = null;
       _reminderShown = false;
+      _lastEngineStatus = null;
+      _lastNoisyState = null;
       _addLog(engine == null
           ? 'Sesi dimulai (mode simulasi).'
           : 'Sesi dimulai (sensor mikrofon dan gerak). Kalibrasi baseline '
@@ -286,6 +292,16 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         _score = s.composite!;
         _scores.add(_score);
       }
+      if (s.status != _lastEngineStatus) {
+        _lastEngineStatus = s.status;
+        _addLog('Status sensor: ${_statusText(s)}. Sumber tersedia: '
+            '${s.availableSources}/5.');
+      }
+      if (s.noisy != _lastNoisyState) {
+        _lastNoisyState = s.noisy;
+        if (s.noisy) _addLog('Peringatan: lingkungan terlalu bising; '
+            'bobot suara diturunkan.');
+      }
       if (s.status == EngineStatus.detected &&
           _countdown == null &&
           _cooldown == 0) {
@@ -299,6 +315,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
     _timer?.cancel();
     final engine = _engine;
     _engine = null;
+    _startedAt = null;
     engine?.stop();
     unawaited(BackgroundMonitoringService.stop());
 
@@ -328,13 +345,25 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   }
 
   void _tick() {
+    final wallElapsed = _startedAt == null
+        ? _elapsed + 1
+        : DateTime.now().difference(_startedAt!).inSeconds;
+    final elapsedDelta = wallElapsed - _elapsed < 1
+        ? 1
+        : wallElapsed - _elapsed;
+    bool shouldSendNotification = false;
+
     setState(() {
-      _elapsed++;
-      if (_cooldown > 0) _cooldown--;
+      _elapsed = wallElapsed;
+      if (_cooldown > 0) {
+        _cooldown -= elapsedDelta;
+        if (_cooldown < 0) _cooldown = 0;
+      }
 
       if (_countdown != null) {
-        _countdown = _countdown! - 1;
-        if (_countdown! <= 0) _sendNotification();
+        _countdown = _countdown! - elapsedDelta;
+        if (_countdown! < 0) _countdown = 0;
+        if (_countdown == 0) shouldSendNotification = true;
       } else if (_engine == null && _elapsed % 2 == 0) {
         // Mode simulasi: skor acak, cenderung kembali ke nilai rendah.
         _score += (25 - _score) * 0.1 + (_rand.nextDouble() * 16 - 8);
@@ -345,6 +374,8 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
         if (_highStreak >= 3 && _cooldown == 0) _triggerAlert();
       }
     });
+
+    if (shouldSendNotification && mounted) _sendNotification();
 
     // Pengingat sebelum sesi gratis berakhir (5 menit terakhir).
     if (!_isPro &&

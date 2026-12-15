@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
 
@@ -65,25 +66,64 @@ class ChatService {
   /// Kirim pesan ke server dan kembalikan jawaban AI.
   /// Melempar [ChatException] bila gagal (server mati, timeout, error AI).
   static Future<String> send(String message, List<ChatTurn> history) async {
-    try {
-      final res = await http
-          .post(
-            Uri.parse('$baseUrl/api/chat'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'message': message,
-              'history': history.map((h) => h.toJson()).toList(),
-            }),
-          )
-          .timeout(timeout);
-      return _parse(res);
-    } on ChatException {
-      rethrow;
-    } on TimeoutException {
-      throw ChatException('Server tidak menjawab (timeout).');
-    } catch (e) {
-      throw ChatException('Tidak dapat terhubung ke server: $e');
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw ChatException('Silakan login terlebih dahulu untuk menggunakan chatbot.');
     }
+
+    final idToken = await user.getIdToken();
+    if (idToken == null || idToken.isEmpty) {
+      throw ChatException('Sesi login tidak tersedia. Silakan login kembali.');
+    }
+
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final res = await http
+            .post(
+              Uri.parse('$baseUrl/api/chat'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $idToken',
+              },
+              body: jsonEncode({
+                'message': message,
+                'history': history.map((h) => h.toJson()).toList(),
+              }),
+            )
+            .timeout(timeout);
+
+        if (res.statusCode >= 500 || res.statusCode == 408 || res.statusCode == 429) {
+          lastError = ChatException('Server sementara tidak tersedia.');
+          if (attempt < 2) {
+            await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+            continue;
+          }
+        }
+        return _parse(res);
+      } on ChatException catch (e) {
+        lastError = e;
+        rethrow;
+      } on TimeoutException catch (e) {
+        lastError = e;
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+          continue;
+        }
+      } catch (e) {
+        lastError = e;
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(milliseconds: 500 * (attempt + 1)));
+          continue;
+        }
+      }
+    }
+
+    if (lastError is TimeoutException) {
+      throw ChatException('Server tidak menjawab setelah beberapa percobaan.');
+    }
+    if (lastError is ChatException) throw lastError as ChatException;
+    throw ChatException('Tidak dapat terhubung ke server setelah beberapa percobaan.');
   }
 
   static String _parse(http.Response res) {

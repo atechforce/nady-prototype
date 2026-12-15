@@ -133,6 +133,7 @@ class AnxietyEngine {
   final List<double> _calRate = [];
   final List<double> _calBreath = [];
   final List<double> _calJitter = [];
+  final List<double> _calFace = [];
 
   _Stat? _bPitch;
   _Stat? _bCv;
@@ -140,10 +141,13 @@ class AnxietyEngine {
   _Stat? _bRate;
   _Stat? _bBreath;
   _Stat? _bJitter;
+  _Stat? _bFace;
+  double? _smoothedComposite;
 
   /// Mulai mendengarkan mikrofon dan sensor gerak.
   /// Mengembalikan false jika izin mikrofon ditolak.
   Future<bool> start() async {
+    _resetAnalysisState();
     final recorder = AudioRecorder();
     final granted = await recorder.hasPermission();
     if (!granted) {
@@ -191,6 +195,29 @@ class AnxietyEngine {
     _frames.clear();
     _accel.clear();
     _bytes.clear();
+    _smoothedComposite = null;
+  }
+
+  void _resetAnalysisState() {
+    _tick = 0;
+    _aboveSeconds = 0;
+    _calibrated = false;
+    _usedPrior = false;
+    _smoothedComposite = null;
+    _calPitch.clear();
+    _calCv.clear();
+    _calInt.clear();
+    _calRate.clear();
+    _calBreath.clear();
+    _calJitter.clear();
+    _calFace.clear();
+    _bPitch = null;
+    _bCv = null;
+    _bInt = null;
+    _bRate = null;
+    _bBreath = null;
+    _bJitter = null;
+    _bFace = null;
   }
 
   /// Dipanggil setelah peringatan dikirim atau dibatalkan.
@@ -300,6 +327,7 @@ class AnxietyEngine {
     _bRate = _stat(_calRate, 0.5);
     _bBreath = _stat(_calBreath, 3);
     _bJitter = _stat(_calJitter, 0.02);
+    _bFace = _stat(_calFace, 5);
     _usedPrior = _bPitch == null ||
         _bRate == null ||
         _bBreath == null ||
@@ -413,13 +441,18 @@ class AnxietyEngine {
     final calibrating = elapsed < calibrationSeconds;
     if (calibrating) {
       if (pitchMean != null && pitchCv != null && intensity != null) {
-        _calPitch.add(pitchMean);
-        _calCv.add(pitchCv);
-        _calInt.add(intensity);
+        // Baseline hanya dibentuk dari kondisi suara yang cukup bersih.
+        if (!noisy) {
+          _calPitch.add(pitchMean);
+          _calCv.add(pitchCv);
+          _calInt.add(intensity);
+        }
       }
       if (rate != null) _calRate.add(rate);
       if (breathRate != null) _calBreath.add(breathRate);
       if (jitter != null && !moving) _calJitter.add(jitter);
+      final faceScore = _faceMonitor.currentScore;
+      if (faceScore != null) _calFace.add(faceScore);
     } else if (!_calibrated) {
       _finalizeBaseline();
     }
@@ -455,9 +488,11 @@ class AnxietyEngine {
           '${(pitchCv * 100).toStringAsFixed(0)}%, '
           '${intensity.toStringAsFixed(0)} dBFS';
       if (_calibrated) {
-        final zp = (pitchMean - bp.mean) / bp.std;
-        final zv = (pitchCv - bc.mean) / bc.std;
-        final zi = bi == null ? 0.0 : (intensity - bi.mean) / bi.std;
+        // Penyimpangan dua arah sama-sama diperhitungkan: suara yang
+        // meningkat atau menurun jauh dari baseline dapat menjadi sinyal.
+        final zp = ((pitchMean - bp.mean) / bp.std).abs();
+        final zv = ((pitchCv - bc.mean) / bc.std).abs();
+        final zi = bi == null ? 0.0 : ((intensity - bi.mean) / bi.std).abs();
         sVoice = _score(math.max(zp, math.max(0.8 * zv, 0.8 * zi)));
       }
     }
@@ -472,7 +507,7 @@ class AnxietyEngine {
       dBreath = '${breathRate.round()} napas/menit '
           '(normal pengguna ${bb.mean.round()})';
       if (_calibrated) {
-        sBreath = _score((breathRate - bb.mean) / bb.std);
+        sBreath = _score(((breathRate - bb.mean) / bb.std).abs());
       }
     }
     if (jitter != null) {
@@ -495,7 +530,14 @@ class AnxietyEngine {
     final wMove = _baseWeight[SourceId.movement]!;
     final wFace = _baseWeight[SourceId.face]!;
 
-    final double? sFace = _calibrated ? _faceMonitor.currentScore : null;
+    final faceScore = _faceMonitor.currentScore;
+    double? sFace;
+    if (_calibrated && faceScore != null) {
+      final faceBaseline = _bFace;
+      sFace = faceBaseline == null
+          ? faceScore
+          : _score(((faceScore - faceBaseline.mean) / faceBaseline.std).abs());
+    }
     final String dFace = _faceMonitor.currentDetail;
 
     final parts = <(double, double)>[];
@@ -521,7 +563,12 @@ class AnxietyEngine {
         weighted += p.$1 * p.$2;
         den += p.$2;
       }
-      final c = weighted / den;
+      final rawComposite = weighted / den;
+      // Smoothing mengurangi keputusan yang dipicu satu frame/window anomali.
+      _smoothedComposite = _smoothedComposite == null
+          ? rawComposite
+          : (_smoothedComposite! * 0.65) + (rawComposite * 0.35);
+      final c = _smoothedComposite!;
       composite = c;
       if (c >= detectThreshold) {
         _aboveSeconds += analysisEverySeconds;

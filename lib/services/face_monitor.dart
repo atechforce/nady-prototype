@@ -150,7 +150,12 @@ class FaceMonitor {
 
       final rawScore =
           (flatFactor * 45.0) + (eyeFactor * 30.0) + (headFactor * 25.0);
-      _latestScore = rawScore.clamp(0.0, 100.0);
+      final boundedScore = rawScore.clamp(0.0, 100.0).toDouble();
+      // Smoothing temporal mengurangi perubahan skor akibat satu frame
+      // berkedip atau perubahan sudut kepala yang sangat singkat.
+      _latestScore = _latestScore == null
+          ? boundedScore
+          : (_latestScore! * 0.7) + (boundedScore * 0.3);
 
       final smilePct = smile != null ? '${(smile * 100).round()}%' : '-';
       final eyePct = (leftEye != null && rightEye != null)

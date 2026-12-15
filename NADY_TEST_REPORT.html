@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Laporan Pengujian NaDy</title>
+<style>
+@page { size: A4; margin: 18mm 16mm 17mm; }
+* { box-sizing: border-box; }
+body { font-family: Arial, Helvetica, sans-serif; color:#202124; font-size:10pt; line-height:1.35; }
+h1 { font-size:22pt; text-align:center; margin:8px 0 18px; }
+h2 { font-size:16pt; color:#153b64; border-bottom:2px solid #153b64; padding-bottom:5px; margin-top:0; }
+h3 { font-size:12pt; color:#153b64; margin-bottom:6px; }
+p { text-align:justify; }
+.cover { min-height:255mm; display:flex; flex-direction:column; justify-content:center; text-align:center; page-break-after:always; }
+.cover .title { font-weight:bold; font-size:18pt; line-height:1.3; margin:18px 0; }
+.cover .name { font-size:13pt; margin:18px 0 45px; }
+.cover .institution { font-weight:bold; line-height:1.5; }
+.toc { page-break-after:always; }
+.toc ol { line-height:1.8; }
+.page { page-break-before:always; }
+.note { background:#eef5fb; border-left:4px solid #2c6fa3; padding:9px 11px; margin:10px 0; }
+.warning { background:#fff4e5; border-left:4px solid #d9822b; padding:9px 11px; margin:10px 0; }
+table { width:100%; border-collapse:collapse; margin:8px 0 14px; font-size:8.2pt; page-break-inside:auto; }
+thead { display:table-header-group; }
+tr { page-break-inside:avoid; }
+th, td { border:1px solid #8c9aa8; padding:5px 6px; vertical-align:top; }
+th { background:#dbe9f5; color:#173b5e; text-align:left; }
+.small { font-size:8.5pt; }
+.center { text-align:center; }
+.pass { color:#137333; font-weight:bold; }
+.partial { color:#a15c00; font-weight:bold; }
+.fail { color:#b3261e; font-weight:bold; }
+.muted { color:#5f6368; }
+ul, ol { margin-top:5px; }
+.footer { margin-top:18px; font-size:8pt; color:#667; text-align:center; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <div>IMPLEMENTASI PERANCANGAN PERANGKAT LUNAK</div>
+  <div class="title">LAPORAN PENGUJIAN PERANGKAT LUNAK<br>(BLACKBOX DAN WHITEBOX)<br><br>NaDy</div>
+  <div>MATA KULIAH<br>IMPLEMENTASI DAN PENGUJIAN PERANGKAT LUNAK</div>
+  <div class="name">Disusun Oleh<br><strong>Dylan Sukma Yudha</strong><br>11241027</div>
+  <div class="institution">PROGRAM STUDI INFORMATIKA<br>FAKULTAS SAINS DAN TEKNOLOGI INFORMASI<br>INSTITUT TEKNOLOGI KALIMANTAN<br><br>BALIKPAPAN<br>2026</div>
+</section>
+
+<section class="toc">
+<h2>DAFTAR ISI</h2>
+<ol>
+  <li>BAB I — PENDAHULUAN</li>
+  <li>BAB II — METODOLOGI PENGUJIAN</li>
+  <li>BAB III — HASIL PENGUJIAN</li>
+  <li>BAB IV — RENCANA SPRINT</li>
+  <li>BAB V — RIWAYAT PERUBAHAN (GIT HISTORY)</li>
+  <li>BAB VI — KESIMPULAN</li>
+  <li>LAMPIRAN A — DETAIL HASIL BLACKBOX</li>
+  <li>LAMPIRAN B — DETAIL HASIL WHITEBOX</li>
+</ol>
+<div class="note">Dokumen ini disusun berdasarkan review SRS/SDD NaDy dan inspeksi source folder. Status “Pass” berarti perilaku inti terlihat tersedia pada source atau dapat dilakukan melalui walkthrough prototype; status ini bukan pengganti uji produksi pada seluruh perangkat.</div>
+</section>
+
+<section class="page">
+<h2>BAB I — PENDAHULUAN</h2>
+<h3>1.1 Tujuan Pengujian</h3>
+<ol>
+  <li>Memverifikasi fitur utama NaDy terhadap use case dan functional requirement pada SRS/SDD.</li>
+  <li>Meninjau alur logika penting melalui whitebox/static review pada source Flutter dan backend.</li>
+  <li>Mencatat gap antara rancangan dan implementasi aktual secara jujur untuk kebutuhan presentasi.</li>
+  <li>Menyusun rekomendasi perbaikan agar prototype dapat dikembangkan menjadi sistem produksi.</li>
+</ol>
+<h3>1.2 Ruang Lingkup</h3>
+<p>Pengujian mencakup autentikasi dan peran Patient/Partner, profil, edukasi, chatbot, kontak darurat, monitoring sensor, anxiety engine, FCM, respons Partner, langganan sandbox, dan reset password.</p>
+<h3>1.3 Lingkungan Pengujian</h3>
+<table><tr><th>Komponen</th><th>Nilai</th></tr>
+<tr><td>Client</td><td>Flutter/Dart, source folder <code>nady_prototype</code></td></tr>
+<tr><td>Target utama</td><td>Android emulator; kode juga memiliki target iOS/desktop/web dengan keterbatasan plugin sensor</td></tr>
+<tr><td>Backend</td><td>Node.js, Express, Firebase Admin, Gemini API, FCM, Firestore</td></tr>
+<tr><td>Data acuan</td><td>SRS NaDy, SDD NaDy, dan source code pada branch <code>main</code></td></tr>
+<tr><td>Metode validasi</td><td>Source inspection, static review, walkthrough alur UI, dan test unit yang tersedia</td></tr></table>
+<div class="warning"><strong>Batasan:</strong> belum dilakukan uji beban, uji akurasi klinis, pengukuran baterai, uji multi-perangkat fisik, atau validasi pembayaran produksi.</div>
+</section>
+
+<section class="page">
+<h2>BAB II — METODOLOGI PENGUJIAN</h2>
+<h3>2.1 Metode Blackbox</h3>
+<p>Blackbox memeriksa masukan, langkah pengguna, dan keluaran tanpa menjadikan detail implementasi sebagai prasyarat. Skenario mencakup input valid, input invalid, batas paket, izin sensor, jaringan gagal, dan respons krisis.</p>
+<h3>2.2 Metode Whitebox</h3>
+<p>Whitebox dilakukan melalui static review terhadap service, model, engine, route backend, validasi, state lifecycle, dan integrasi Firestore/FCM. Fokusnya adalah jalur keputusan, dependensi, pengelolaan error, keamanan, dan kesesuaian terhadap SRS/SDD.</p>
+<h3>2.3 Kriteria Keberhasilan</h3>
+<ol>
+  <li>Fitur inti yang dijadikan demo dapat dijalankan pada kondisi konfigurasi Firebase/backend terpenuhi.</li>
+  <li>Input invalid ditolak dengan pesan yang dapat dipahami pengguna.</li>
+  <li>Temuan gap rancangan tidak disamarkan sebagai fitur produksi.</li>
+  <li>Temuan keamanan kritis dicatat sebagai backlog sebelum deployment nyata.</li>
+</ol>
+<h3>2.4 Legenda Status</h3>
+<table><tr><th>Status</th><th>Arti</th></tr><tr><td class="pass">Pass / ☑</td><td>Perilaku inti tersedia atau terverifikasi dari source/walkthrough.</td></tr><tr><td class="partial">Partial / ◐</td><td>Fitur inti ada, tetapi sebagian alur SRS/SDD belum lengkap, masih sandbox, atau belum tervalidasi.</td></tr><tr><td class="fail">Fail / ☐</td><td>Belum tersedia, tidak aman, atau belum dapat dibuktikan dari source.</td></tr></table>
+</section>
+
+<section class="page">
+<h2>BAB III — HASIL PENGUJIAN</h2>
+<h3>3.1 Rekapitulasi</h3>
+<table><tr><th>Area</th><th>Pass</th><th>Partial</th><th>Fail/Belum</th><th>Catatan</th></tr>
+<tr><td>Use case UC-001—UC-015</td><td>3</td><td>12</td><td>0</td><td>Fitur utama ada, tetapi beberapa masih prototype.</td></tr>
+<tr><td>Functional requirement FR-01—FR-15</td><td>3</td><td>12</td><td>0</td><td>Belum semua memenuhi cakupan penuh SRS.</td></tr>
+<tr><td>Non-functional requirement</td><td>1</td><td>6</td><td>1</td><td>Akurasi klinis belum dapat diklaim.</td></tr>
+<tr><td>Blackbox scenarios</td><td>13</td><td>8</td><td>1</td><td>Berbasis source/walkthrough, bukan uji produksi.</td></tr>
+<tr><td>Whitebox review</td><td>8</td><td>5</td><td>3</td><td>Gap utama: keamanan, background service, dan testing.</td></tr></table>
+<h3>3.2 Temuan Utama</h3>
+<ol>
+  <li>Autentikasi email, login Google, ubah password, dan lupa password tersedia setelah provider Email/Password Firebase diaktifkan.</li>
+  <li>Monitoring menggunakan rule-based sensor fusion dan bukan model AI klinis tervalidasi.</li>
+  <li>Foreground service menampilkan notifikasi monitoring, tetapi task handler background yang menjalankan engine secara mandiri belum terbukti lengkap.</li>
+  <li>FCM Patient–Partner tersedia melalui backend, tetapi SMS fallback belum dikirim otomatis.</li>
+  <li>Pembayaran masih Midtrans sandbox/demo; endpoint verifikasi belum memeriksa status transaksi secara aman.</li>
+  <li>Endpoint chatbot publik dan terdapat credential-like value FCM pada client; keduanya harus diperbaiki sebelum produksi.</li>
+</ol>
+<h3>3.3 Rekomendasi Perbaikan</h3>
+<table><tr><th>Prioritas</th><th>Perbaikan</th><th>Dampak</th></tr>
+<tr><td>P0</td><td>Hapus credential FCM dari client dan pindahkan seluruh push ke backend.</td><td>Mencegah penyalahgunaan credential.</td></tr>
+<tr><td>P0</td><td>Validasi transaksi Midtrans melalui status API/webhook; hilangkan upgrade langsung dari client.</td><td>Mencegah aktivasi Pro palsu.</td></tr>
+<tr><td>P1</td><td>Implementasikan TaskHandler/isolate background dan uji lifecycle kamera/mikrofon.</td><td>Memenuhi UC-001 dan availability.</td></tr>
+<tr><td>P1</td><td>Tambahkan SMS provider backend dan mekanisme retry.</td><td>Memenuhi reliability/FR-13.</td></tr>
+<tr><td>P1</td><td>Tambahkan Firestore Security Rules, rate limit, dan autentikasi endpoint chat.</td><td>Melindungi data dan biaya API.</td></tr>
+<tr><td>P2</td><td>Tambahkan integration test untuk Firebase, FCM, payment, dan monitoring.</td><td>Meningkatkan bukti kualitas.</td></tr></table>
+</section>
+
+<section class="page">
+<h2>BAB IV — RENCANA SPRINT</h2>
+<table><tr><th>Sprint</th><th>Target</th><th>Output</th></tr>
+<tr><td>Sprint 1</td><td>Stabilisasi presentasi</td><td>Uji ulang login, registrasi, reset password, ubah password, profil, edukasi, chatbot, dan demo monitoring.</td></tr>
+<tr><td>Sprint 2</td><td>Keamanan backend</td><td>Firebase Rules, autentikasi chatbot, rate limit, secret management, dan penghapusan FCM credential client.</td></tr>
+<tr><td>Sprint 3</td><td>Monitoring background</td><td>TaskHandler, background isolate, lifecycle sensor, notification permission, dan pengujian baterai.</td></tr>
+<tr><td>Sprint 4</td><td>Notifikasi dan pembayaran produksi</td><td>SMS provider, retry queue, webhook Midtrans, expiry subscription, dan audit transaksi.</td></tr>
+<tr><td>Sprint 5</td><td>Quality validation</td><td>Integration test, device matrix, test dataset, benchmark, dan dokumentasi limitation.</td></tr></table>
+</section>
+
+<section class="page">
+<h2>BAB V — RIWAYAT PERUBAHAN (GIT HISTORY)</h2>
+<table><tr><th>Commit</th><th>Deskripsi</th></tr>
+<tr><td><code>26cfd84</code></td><td>fix login algorithm</td></tr>
+<tr><td><code>7d00580</code></td><td>done</td></tr>
+<tr><td><code>bf95321</code></td><td>Monitoring, GPS, SMS fallback, eskalasi, Midtrans sandbox, dan edukasi offline</td></tr>
+<tr><td><code>693da65</code></td><td>Monitoring berbasis sensor dan baseline calibration</td></tr>
+<tr><td><code>e3b37ab</code></td><td>Integrasi FCM Patient–Partner, riwayat persisten, dan konfigurasi backend</td></tr>
+<tr><td><code>e28d2e1</code></td><td>Gemini chatbot backend Express</td></tr>
+<tr><td><code>09b1ea7</code></td><td>Anxiety engine dengan sensor dan baseline</td></tr></table>
+<div class="note">Working tree pada saat review tidak menunjukkan perubahan belum commit. Dokumen ini dibuat sebagai artefak pengujian terpisah dari source aplikasi.</div>
+</section>
+
+<section class="page">
+<h2>BAB VI — KESIMPULAN</h2>
+<p>NaDy telah memiliki fondasi prototype yang cukup untuk demonstrasi akademik: autentikasi, profil, edukasi, chatbot, kontak darurat, monitoring sensor, dan integrasi FCM. Hasil review menunjukkan bahwa fitur inti tidak kosong, tetapi sebagian besar requirement masih berada pada level prototype dan belum boleh dipresentasikan sebagai sistem kesehatan mental produksi.</p>
+<p>Gap terbesar yang perlu disebutkan secara terbuka adalah background monitoring mandiri, SMS otomatis, validasi pembayaran, validasi akurasi deteksi, dan keamanan credential/endpoint. Dengan batasan tersebut dinyatakan jelas, hasil presentasi akan lebih kredibel dan sesuai dengan kondisi source aktual.</p>
+<div class="footer">Dylan Sukma Yudha — 11241027 — NaDy — 2026</div>
+</section>
+
+<section class="page">
+<h2>LAMPIRAN A — DETAIL HASIL BLACKBOX</h2>
+<table class="small"><thead><tr><th>ID</th><th>Modul/Skenario</th><th>Data dan langkah utama</th><th>Expected result</th><th>Observed/source result</th><th>Status</th></tr></thead><tbody>
+<tr><td>BB-001</td><td>Registrasi email</td><td>Aktifkan Email/Password Firebase; isi email baru dan password ≥6 karakter.</td><td>Akun dibuat dan profil Firestore terbentuk.</td><td>Alur `createUserWithEmailAndPassword` dan `saveProfileAfterLogin` tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-002</td><td>Login email</td><td>Gunakan akun email yang sudah terdaftar.</td><td>Masuk sesuai role Patient/Partner.</td><td>Firebase sign-in dan role profile digunakan.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-003</td><td>Lupa password</td><td>Mode Masuk, isi email, tekan “Lupa password?”.</td><td>Firebase mengirim link reset ke email akun.</td><td>Method reset email dan pesan hasil tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-004</td><td>Login Google</td><td>Tekan Lanjutkan dengan Google.</td><td>Firebase Auth dan profil role aktif.</td><td>Google sign-in dan save profile tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-005</td><td>Simpan profil</td><td>Ubah nama/usia/riwayat lalu simpan.</td><td>Data tampil kembali dan tersimpan di Firestore.</td><td>Client menulis dokumen user dengan merge.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-006</td><td>Ubah password</td><td>Masukkan password lama, baru, dan konfirmasi.</td><td>Password lama diverifikasi lalu password baru aktif.</td><td>Re-authenticate lalu update password tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-007</td><td>Daftar edukasi</td><td>Buka menu Edukasi.</td><td>Lima materi tampil.</td><td>Data konstanta dibundel di aplikasi.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-008</td><td>Detail edukasi</td><td>Pilih materi dan tekan Jelaskan lagi.</td><td>Isi materi dan chatbot dengan konteks terbuka.</td><td>Detail serta `initialPrompt` tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-009</td><td>Chatbot AI</td><td>Kirim pertanyaan anxiety saat backend aktif.</td><td>Jawaban Gemini tampil.</td><td>Endpoint `/api/chat` dan fallback lokal tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-010</td><td>Kata krisis</td><td>Kirim “ingin mati”/“menyakiti diri”.</td><td>Respons empatik dan arahan bantuan tampil.</td><td>Pattern crisis di backend tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-011</td><td>Tambah kontak valid</td><td>Isi nama, relasi, telepon, email Partner.</td><td>Undangan pending dibuat.</td><td>Backend membuat invitation dan contact dalam transaction.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-012</td><td>Batas kontak</td><td>Tambah kontak saat Free sudah mencapai batas.</td><td>Penambahan ditolak dan diarahkan upgrade.</td><td>Backend membatasi 1 Free/10 Pro.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-013</td><td>Respons undangan</td><td>Partner menerima/menolak undangan.</td><td>Status invitation dan contact berubah.</td><td>Endpoint transaction accepted/rejected tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-014</td><td>Kelola kontak</td><td>Hapus kontak dan konfirmasi.</td><td>Kontak hilang dari daftar.</td><td>Delete Firestore subcollection tersedia; edit/prioritas belum ada.</td><td class="partial">Partial</td></tr>
+<tr><td>BB-015</td><td>Start monitoring tanpa kontak</td><td>Tekan Mulai tanpa kontak aktif.</td><td>Sesi tidak dimulai.</td><td>Guard `_activeContacts.isEmpty` tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-016</td><td>Monitoring sensor</td><td>Izinkan mikrofon, mulai sesi, tunggu kalibrasi.</td><td>Sensor source dan status calibration tampil.</td><td>Engine, kamera opsional, audio, akselerometer tersedia; background penuh belum terbukti.</td><td class="partial">Partial</td></tr>
+<tr><td>BB-017</td><td>Alarm palsu</td><td>Simulasikan lonjakan, batalkan countdown.</td><td>Alarm palsu dicatat dan cooldown aktif.</td><td>State false alarm/cooldown/log tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-018</td><td>Alert FCM</td><td>Biarkan countdown 30 detik tanpa batal.</td><td>Partner aktif menerima alert.</td><td>Backend FCM tersedia; membutuhkan token dan Firebase configuration.</td><td class="partial">Partial</td></tr>
+<tr><td>BB-019</td><td>Respons Partner</td><td>Partner pilih calling/onTheWay/unavailable.</td><td>Respons tersimpan dan Patient dapat melihat status.</td><td>Firestore alert response dan polling Patient tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-020</td><td>Free session limit</td><td>Biarkan sesi sampai 3600 detik.</td><td>Sesi berhenti otomatis; pengingat muncul pada 3300 detik.</td><td>Timer dan batas ada di `MonitoringScreen`.</td><td class="pass">Pass</td></tr>
+<tr><td>BB-021</td><td>Upgrade Pro</td><td>Pilih bulanan/tahunan dan buat transaksi.</td><td>Transaksi dikonfirmasi secara sah.</td><td>Sandbox/demo tersedia; verifikasi belum aman untuk produksi.</td><td class="partial">Partial</td></tr>
+<tr><td>BB-022</td><td>SMS fallback</td><td>Simulasikan backend/network gagal.</td><td>SMS dikirim otomatis ke kontak.</td><td>Aplikasi hanya membuka composer SMS.</td><td class="fail">Fail</td></tr>
+</tbody></table>
+</section>
+
+<section class="page">
+<h2>LAMPIRAN B — DETAIL HASIL WHITEBOX</h2>
+<table class="small"><thead><tr><th>ID</th><th>Komponen</th><th>Fokus review</th><th>Code reference</th><th>Expected</th><th>Observed</th><th>Status</th></tr></thead><tbody>
+<tr><td>WB-001</td><td>AuthService</td><td>Register/login/reset/re-auth.</td><td><code>lib/services/auth_service.dart</code></td><td>Provider email dan reset password tersedia.</td><td>Firebase Auth method lengkap.</td><td class="pass">Pass</td></tr>
+<tr><td>WB-002</td><td>User profile</td><td>Role consistency dan profile save.</td><td><code>user_profile_service.dart</code></td><td>Role berbeda ditolak; profile merge.</td><td>Validasi role dan Firestore write tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>WB-003</td><td>AnxietyEngine</td><td>Threshold, sustain, minimal source.</td><td><code>anxiety_engine.dart</code></td><td>Deteksi hanya jika ≥2 source dan sustained.</td><td>Weighted score, threshold 60, sustain 20 detik.</td><td class="pass">Pass</td></tr>
+<tr><td>WB-004</td><td>Sensor weighting</td><td>Noise/movement exception.</td><td><code>anxiety_engine.dart</code></td><td>Bobot noise/movement diturunkan.</td><td>Bobot voice/breathing disesuaikan.</td><td class="pass">Pass</td></tr>
+<tr><td>WB-005</td><td>FaceMonitor</td><td>Start, frame throttling, stop/dispose.</td><td><code>face_monitor.dart</code></td><td>Kamera dan detector dilepas.</td><td>Stop stream, dispose controller, close detector tersedia.</td><td class="pass">Pass</td></tr>
+<tr><td>WB-006</td><td>Foreground service</td><td>Background execution.</td><td><code>background_monitoring_service.dart</code></td><td>Task handler menjalankan monitoring di background.</td><td>Service notification dimulai, tetapi task handler/data bridge belum terlihat.</td><td class="fail">Fail</td></tr>
+<tr><td>WB-007</td><td>Auth middleware</td><td>Bearer ID token.</td><td><code>backend/middleware/auth_middleware.js</code></td><td>Token invalid ditolak.</td><td>Firebase Admin verifyIdToken digunakan.</td><td class="pass">Pass</td></tr>
+<tr><td>WB-008</td><td>Invitation service</td><td>Atomic contact/invitation and quota.</td><td><code>emergency_contact_service.js</code></td><td>Quota dan dua dokumen konsisten.</td><td>Firestore transaction digunakan.</td><td class="pass">Pass</td></tr>
+<tr><td>WB-009</td><td>FCM token service</td><td>Invalid token cleanup.</td><td><code>fcm_service.js</code></td><td>Token invalid dihapus.</td><td>Invalid registration token codes dibersihkan.</td><td class="pass">Pass</td></tr>
+<tr><td>WB-010</td><td>Alert escalation</td><td>Timeout 2 menit.</td><td><code>fcm_service.js</code></td><td>Alert tanpa respons dieskalasi.</td><td>setTimeout server digunakan; tidak durable saat process restart.</td><td class="partial">Partial</td></tr>
+<tr><td>WB-011</td><td>Chat endpoint</td><td>Validation dan crisis branch.</td><td><code>server.js</code></td><td>Input invalid/krisis ditangani.</td><td>Validasi history dan crisis pattern ada, tetapi endpoint chat publik.</td><td class="partial">Partial</td></tr>
+<tr><td>WB-012</td><td>Payment verification</td><td>Order/payment authenticity.</td><td><code>server.js</code></td><td>Hanya transaksi paid valid yang mengaktifkan Pro.</td><td>Endpoint menerima orderId lalu langsung menulis Pro.</td><td class="fail">Fail</td></tr>
+<tr><td>WB-013</td><td>Client FCM</td><td>Secret management.</td><td><code>notification_service.dart</code></td><td>Credential push hanya di backend.</td><td>Credential-like value masih ada di client.</td><td class="fail">Fail</td></tr>
+<tr><td>WB-014</td><td>State persistence</td><td>Session/history/alert consistency.</td><td><code>monitoring_records.dart</code>, screens</td><td>Data utama konsisten setelah restart.</td><td>Beberapa state store lokal masih in-memory; sebagian Firestore persisten.</td><td class="partial">Partial</td></tr>
+<tr><td>WB-015</td><td>Platform compatibility</td><td>Web/desktop build.</td><td><code>face_monitor.dart</code></td><td>Target platform unsupported ditangani aman.</td><td>dart:io/camera/ML Kit tidak memiliki conditional implementation lengkap.</td><td class="partial">Partial</td></tr>
+<tr><td>WB-016</td><td>Automated tests</td><td>Coverage critical flow.</td><td><code>test/anxiety_engine_test.dart</code>, package scripts</td><td>Auth/FCM/payment/backend test tersedia.</td><td>Test Flutter masih configuration/data; backend package belum memiliki test nyata.</td><td class="fail">Fail</td></tr>
+</tbody></table>
+</section>
+
+</body></html>

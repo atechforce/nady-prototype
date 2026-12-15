@@ -19,6 +19,10 @@ const {
     createInvitation,
     getPartnerInvitations,
     respondToInvitation,
+    updateContact,
+    setContactActive,
+    setContactPriority,
+    resendInvitation,
 } = require("./services/emergency_contact_service");
 
 const {
@@ -62,7 +66,7 @@ function isCrisisMessage(text) {
 }
 
 // Endpoint chatbot
-app.post("/api/chat", async (req, res) => {
+app.post("/api/chat", verifyFirebaseToken, async (req, res) => {
     try {
         const { message, history = [] } = req.body;
 
@@ -231,6 +235,87 @@ app.patch(
             return res.status(400).json({
                 success: false,
                 message: error.message || "Gagal memproses undangan.",
+            });
+        }
+    }
+);
+
+app.patch(
+    "/api/emergency-contacts/:contactId",
+    verifyFirebaseToken,
+    async (req, res) => {
+        try {
+            const result = await updateContact({
+                patientUid: req.user.uid,
+                contactId: req.params.contactId,
+                name: req.body?.name,
+                relation: req.body?.relation,
+                phone: req.body?.phone,
+            });
+            return res.status(200).json(result);
+        } catch (error) {
+            return res.status(400).json({
+                success: false,
+                message: error.message || "Gagal memperbarui kontak.",
+            });
+        }
+    }
+);
+
+app.patch(
+    "/api/emergency-contacts/:contactId/status",
+    verifyFirebaseToken,
+    async (req, res) => {
+        try {
+            const result = await setContactActive({
+                patientUid: req.user.uid,
+                contactId: req.params.contactId,
+                isActive: req.body?.isActive,
+            });
+            return res.status(200).json(result);
+        } catch (error) {
+            return res.status(400).json({
+                success: false,
+                message: error.message || "Gagal memperbarui status kontak.",
+            });
+        }
+    }
+);
+
+app.patch(
+    "/api/emergency-contacts/:contactId/priority",
+    verifyFirebaseToken,
+    async (req, res) => {
+        try {
+            const result = await setContactPriority({
+                patientUid: req.user.uid,
+                contactId: req.params.contactId,
+                priority: req.body?.priority,
+            });
+            return res.status(200).json(result);
+        } catch (error) {
+            return res.status(400).json({
+                success: false,
+                message: error.message || "Gagal memperbarui prioritas kontak.",
+            });
+        }
+    }
+);
+
+app.post(
+    "/api/emergency-contacts/:contactId/resend",
+    verifyFirebaseToken,
+    async (req, res) => {
+        try {
+            const result = await resendInvitation({
+                patientUid: req.user.uid,
+                contactId: req.params.contactId,
+            });
+            return res.status(200).json(result);
+        } catch (error) {
+            return res.status(400).json({
+                success: false,
+                message: error.message || "Gagal mengirim ulang undangan.",
             });
         }
     }

@@ -32,14 +32,14 @@ class _ContactsScreenState extends State<ContactsScreen> {
             'free';
         if (sub != 'pro') {
           final contacts = await _contactService.watchContacts().first;
-          if (contacts.length >= 2) {
+          if (contacts.length >= 1) {
             if (!mounted) return;
             await showDialog<void>(
               context: context,
               builder: (ctx) => AlertDialog(
                 title: const Text('Batas Kontak Akun Gratis'),
                 content: const Text(
-                  'Akun Gratis dibatasi maksimal 2 kontak darurat. Upgrade ke Paket Pro (24/7) untuk menambah lebih banyak kontak.',
+                  'Akun Gratis dibatasi maksimal 1 kontak darurat. Upgrade ke Paket Pro (24/7) untuk menambah lebih banyak kontak.',
                 ),
                 actions: [
                   TextButton(
@@ -136,6 +136,158 @@ class _ContactsScreenState extends State<ContactsScreen> {
     }
   }
 
+  Future<void> _editContact(EmergencyContact contact) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (_) => _EditContactDialog(
+        contact: contact,
+        contactService: _contactService,
+      ),
+    );
+    if (!mounted || result != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Kontak berhasil diperbarui.')),
+    );
+  }
+
+  Future<void> _toggleContact(EmergencyContact contact) async {
+    try {
+      await _contactService.setActive(contact.id, !contact.isActive);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(contact.isActive
+              ? 'Kontak dinonaktifkan.'
+              : 'Kontak diaktifkan.'),
+        ),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengubah status kontak: $e')),
+      );
+    }
+  }
+
+  Future<void> _changePriority(EmergencyContact contact) async {
+    final controller = TextEditingController(text: '${contact.priority}');
+    final priority = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Atur Prioritas'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Prioritas (1 paling utama)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              dialogContext,
+              int.tryParse(controller.text.trim()),
+            ),
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || priority == null) return;
+    if (priority < 1 || priority > 10) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Prioritas harus 1 sampai 10.')),
+      );
+      return;
+    }
+    try {
+      await _contactService.setPriority(contact.id, priority);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Prioritas kontak berhasil diperbarui.')),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengubah prioritas: $e')),
+      );
+    }
+  }
+
+  Future<void> _resendInvitation(EmergencyContact contact) async {
+    try {
+      await _contactService.resendInvitation(contact.id);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Undangan berhasil dikirim ulang.')),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengirim ulang undangan: $e')),
+      );
+    }
+  }
+
+  Future<void> _showContactActions(EmergencyContact contact) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit kontak'),
+              onTap: () => Navigator.pop(sheetContext, 'edit'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.low_priority_outlined),
+              title: const Text('Atur prioritas'),
+              onTap: () => Navigator.pop(sheetContext, 'priority'),
+            ),
+            if (contact.status == 'accepted')
+              ListTile(
+                leading: Icon(contact.isActive
+                    ? Icons.pause_circle_outline
+                    : Icons.play_circle_outline),
+                title: Text(contact.isActive
+                    ? 'Nonaktifkan kontak'
+                    : 'Aktifkan kontak'),
+                onTap: () => Navigator.pop(sheetContext, 'toggle'),
+              )
+            else
+              ListTile(
+                leading: const Icon(Icons.send_outlined),
+                title: const Text('Kirim ulang undangan'),
+                onTap: () => Navigator.pop(sheetContext, 'resend'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('Hapus kontak'),
+              onTap: () => Navigator.pop(sheetContext, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+    switch (action) {
+      case 'edit':
+        await _editContact(contact);
+      case 'priority':
+        await _changePriority(contact);
+      case 'toggle':
+        await _toggleContact(contact);
+      case 'resend':
+        await _resendInvitation(contact);
+      case 'delete':
+        await _confirmDelete(contact);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -212,11 +364,8 @@ class _ContactsScreenState extends State<ContactsScreen> {
                   ),
                   isThreeLine: true,
                   trailing: IconButton(
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      color: Colors.red,
-                    ),
-                    onPressed: () => _confirmDelete(contact),
+                    icon: const Icon(Icons.more_vert),
+                    onPressed: () => _showContactActions(contact),
                   ),
                 ),
               );
@@ -421,6 +570,132 @@ class _AddContactDialogState extends State<_AddContactDialog> {
                   ),
                 )
               : const Text('Kirim Undangan'),
+        ),
+      ],
+    );
+  }
+}
+
+class _EditContactDialog extends StatefulWidget {
+  final EmergencyContact contact;
+  final EmergencyContactService contactService;
+
+  const _EditContactDialog({
+    required this.contact,
+    required this.contactService,
+  });
+
+  @override
+  State<_EditContactDialog> createState() => _EditContactDialogState();
+}
+
+class _EditContactDialogState extends State<_EditContactDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _name;
+  late final TextEditingController _relation;
+  late final TextEditingController _phone;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(text: widget.contact.name);
+    _relation = TextEditingController(text: widget.contact.relation);
+    _phone = TextEditingController(text: widget.contact.phone);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _relation.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate() || _saving) return;
+    setState(() => _saving = true);
+    try {
+      await widget.contactService.updateContact(
+        contactId: widget.contact.id,
+        name: _name.text,
+        relation: _relation.text,
+        phone: _phone.text,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memperbarui kontak: $e')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit Kontak'),
+      content: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _name,
+                enabled: !_saving,
+                decoration: const InputDecoration(
+                  labelText: 'Nama Kontak',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) => value == null || value.trim().isEmpty
+                    ? 'Nama kontak wajib diisi'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _relation,
+                enabled: !_saving,
+                decoration: const InputDecoration(
+                  labelText: 'Hubungan',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) => value == null || value.trim().isEmpty
+                    ? 'Hubungan wajib diisi'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _phone,
+                enabled: !_saving,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Nomor HP',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (value) => value == null || value.trim().length < 8
+                    ? 'Nomor HP minimal 8 karakter'
+                    : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Simpan'),
         ),
       ],
     );

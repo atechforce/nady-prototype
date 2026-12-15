@@ -157,4 +157,76 @@ class EmergencyContactService {
 
     await _contacts.doc(contactId).delete();
   }
+
+  Future<Map<String, String>> _headers() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw StateError('Kamu harus login untuk mengelola kontak.');
+    }
+    final token = await user.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw StateError('Sesi login tidak tersedia. Silakan login ulang.');
+    }
+    return {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+  }
+
+  Future<void> _ensureSuccess(http.Response response, String fallback) async {
+    Map<String, dynamic> result = {};
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) result = decoded;
+    } catch (_) {}
+
+    if (response.statusCode < 200 || response.statusCode >= 300 ||
+        result['success'] != true) {
+      throw StateError(result['message']?.toString() ?? fallback);
+    }
+  }
+
+  Future<void> updateContact({
+    required String contactId,
+    required String name,
+    required String relation,
+    required String phone,
+  }) async {
+    final response = await http.patch(
+      Uri.parse('$_baseUrl/api/emergency-contacts/$contactId'),
+      headers: await _headers(),
+      body: jsonEncode({
+        'name': name.trim(),
+        'relation': relation.trim(),
+        'phone': phone.trim(),
+      }),
+    );
+    await _ensureSuccess(response, 'Gagal memperbarui kontak.');
+  }
+
+  Future<void> setActive(String contactId, bool isActive) async {
+    final response = await http.patch(
+      Uri.parse('$_baseUrl/api/emergency-contacts/$contactId/status'),
+      headers: await _headers(),
+      body: jsonEncode({'isActive': isActive}),
+    );
+    await _ensureSuccess(response, 'Gagal memperbarui status kontak.');
+  }
+
+  Future<void> setPriority(String contactId, int priority) async {
+    final response = await http.patch(
+      Uri.parse('$_baseUrl/api/emergency-contacts/$contactId/priority'),
+      headers: await _headers(),
+      body: jsonEncode({'priority': priority}),
+    );
+    await _ensureSuccess(response, 'Gagal memperbarui prioritas kontak.');
+  }
+
+  Future<void> resendInvitation(String contactId) async {
+    final response = await http.post(
+      Uri.parse('$_baseUrl/api/emergency-contacts/$contactId/resend'),
+      headers: await _headers(),
+    );
+    await _ensureSuccess(response, 'Gagal mengirim ulang undangan.');
+  }
 }

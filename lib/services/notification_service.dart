@@ -1,80 +1,44 @@
 import 'dart:convert';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import '../models/emergency_contact.dart';
-import '../models/user_profile.dart';
 
-/// Service untuk mengirim push notification FCM ke kontak darurat
-/// yang sudah memiliki FCM token terdaftar.
-///
-/// Catatan prototype:
-/// Pengiriman dilakukan langsung dari client ke FCM Legacy HTTP API menggunakan
-/// server key. Untuk produksi, sebaiknya gunakan backend server agar server key
-/// tidak tersimpan di client.
+import '../config/app_config.dart';
+
+/// Pengiriman notifikasi melalui backend terautentikasi.
+/// Credential Firebase tidak disimpan di aplikasi client.
 class NotificationService {
-  // Ganti dengan Server Key dari Firebase Console → Project Settings → Cloud Messaging.
-  static const String _serverKey = '697761364862';
-
-  static const String _fcmUrl =
-      'https://fcm.googleapis.com/fcm/send';
-
-  /// Mengirim notifikasi ke semua kontak darurat yang memiliki FCM token.
-  /// Mengembalikan jumlah notifikasi yang berhasil dikirim.
+  /// Memicu pengiriman peringatan ke kontak aktif melalui backend.
   static Future<int> sendAnxietyAlert() async {
-    final userName = UserProfile.current.name;
-    final targets = EmergencyContact.all
-        .where((c) => c.fcmToken != null && c.fcmToken!.trim().isNotEmpty)
-        .toList();
-
-    if (targets.isEmpty) return 0;
-
-    int successCount = 0;
-    for (final contact in targets) {
-      final sent = await _sendToToken(
-        token: contact.fcmToken!,
-        title: 'Peringatan dari NaDy 🔔',
-        body: '$userName menunjukkan tanda kecemasan. '
-            'Mohon hubungi ${userName.split(' ').first} segera.',
-      );
-      if (sent) successCount++;
-    }
-    return successCount;
-  }
-
-  static Future<bool> _sendToToken({
-    required String token,
-    required String title,
-    required String body,
-  }) async {
     try {
-      final response = await http.post(
-        Uri.parse(_fcmUrl),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'key=$_serverKey',
-        },
-        body: jsonEncode({
-          'to': token,
-          'notification': {
-            'title': title,
-            'body': body,
-          },
-          'data': {
-            'type': 'anxiety_alert',
-          },
-        }),
-      );
-      if (response.statusCode == 200) {
-        debugPrint('[NotificationService] Berhasil dikirim ke $token');
-        return true;
-      } else {
-        debugPrint(
-            '[NotificationService] Gagal ($token): ${response.statusCode} ${response.body}');
-        return false;
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return 0;
+
+      final idToken = await user.getIdToken();
+      if (idToken == null || idToken.isEmpty) return 0;
+
+      final response = await http
+          .post(
+            Uri.parse('${AppConfig.backendBaseUrl}/api/alerts/trigger'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: jsonEncode({'score': 70}),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode != 200) {
+        debugPrint('[NotificationService] Gagal: ${response.statusCode}');
+        return 0;
       }
+
+      final data = jsonDecode(response.body);
+      return data is Map && data['success'] == true ? 1 : 0;
     } catch (e) {
-      debugPrint('[NotificationService] Error ($token): $e');
-      return false;
+      debugPrint('[NotificationService] Error: $e');
+      return 0;
     }
   }
 }

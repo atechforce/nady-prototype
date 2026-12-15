@@ -191,6 +191,14 @@ async function sendEmergencyAlertToActiveContacts({
         };
     }
 
+    // Firestore tidak menjamin urutan hasil query tanpa orderBy. Prioritas
+    // kontak harus diterapkan sebelum pengiriman dan eskalasi.
+    const orderedContactDocs = [...contactsSnap.docs].sort((a, b) => {
+        const priorityA = Number(a.data().priority || 1);
+        const priorityB = Number(b.data().priority || 1);
+        return priorityA - priorityB;
+    });
+
     const nowIso = new Date().toISOString();
     const alertRef = db.collection("emergency_alerts").doc();
     const alertId = alertRef.id;
@@ -200,7 +208,7 @@ async function sendEmergencyAlertToActiveContacts({
     let totalFailed = 0;
     let sentContacts = 0;
 
-    for (const contactDoc of contactsSnap.docs) {
+    for (const contactDoc of orderedContactDocs) {
         const contact = contactDoc.data();
         const partnerUid = contact.partnerUid;
         const contactName = contact.name || "Partner";

@@ -356,6 +356,161 @@ async function respondToInvitation({
     });
 }
 
+// ======================================================
+// 4. MENGELOLA KONTAK PATIENT
+// ======================================================
+
+function validateContactFields({ name, relation, phone }) {
+    if (
+        typeof name !== "string" || !name.trim() ||
+        typeof relation !== "string" || !relation.trim() ||
+        typeof phone !== "string" || !phone.trim()
+    ) {
+        throw new Error("Nama, hubungan, dan nomor HP wajib diisi.");
+    }
+    if (phone.trim().length < 8) {
+        throw new Error("Nomor HP terlalu pendek.");
+    }
+}
+
+async function updateContact({
+    patientUid,
+    contactId,
+    name,
+    relation,
+    phone,
+}) {
+    if (!patientUid || typeof patientUid !== "string") {
+        throw new Error("UID Patient tidak valid.");
+    }
+    if (!contactId || typeof contactId !== "string" || !contactId.trim()) {
+        throw new Error("ID kontak tidak valid.");
+    }
+    validateContactFields({ name, relation, phone });
+
+    const contactRef = db.collection("users").doc(patientUid)
+        .collection("emergency_contacts").doc(contactId.trim());
+    const invitationRef = db.collection("emergency_invitations")
+        .doc(contactId.trim());
+
+    return db.runTransaction(async (transaction) => {
+        const contactSnap = await transaction.get(contactRef);
+        if (!contactSnap.exists) throw new Error("Kontak tidak ditemukan.");
+
+        const data = contactSnap.data();
+        const updateData = {
+            name: name.trim(),
+            relation: relation.trim(),
+            phone: phone.trim(),
+            updatedAt: FieldValue.serverTimestamp(),
+        };
+
+        transaction.update(contactRef, updateData);
+        transaction.update(invitationRef, updateData);
+
+        return { success: true, message: "Kontak berhasil diperbarui." };
+    });
+}
+
+async function setContactActive({ patientUid, contactId, isActive }) {
+    if (!patientUid || typeof patientUid !== "string") {
+        throw new Error("UID Patient tidak valid.");
+    }
+    if (!contactId || typeof contactId !== "string") {
+        throw new Error("ID kontak tidak valid.");
+    }
+    if (typeof isActive !== "boolean") {
+        throw new Error("Status aktif tidak valid.");
+    }
+
+    const contactRef = db.collection("users").doc(patientUid)
+        .collection("emergency_contacts").doc(contactId.trim());
+
+    return db.runTransaction(async (transaction) => {
+        const snap = await transaction.get(contactRef);
+        if (!snap.exists) throw new Error("Kontak tidak ditemukan.");
+        const data = snap.data();
+        if (data.status !== "accepted" && isActive) {
+            throw new Error("Kontak harus menerima undangan terlebih dahulu.");
+        }
+        transaction.update(contactRef, {
+            isActive: isActive && data.status === "accepted",
+            updatedAt: FieldValue.serverTimestamp(),
+        });
+        return { success: true, message: "Status kontak berhasil diperbarui." };
+    });
+}
+
+async function setContactPriority({ patientUid, contactId, priority }) {
+    if (!patientUid || typeof patientUid !== "string") {
+        throw new Error("UID Patient tidak valid.");
+    }
+    const numericPriority = Number(priority);
+    if (!Number.isInteger(numericPriority) || numericPriority < 1 || numericPriority > 10) {
+        throw new Error("Prioritas harus berupa angka 1 sampai 10.");
+    }
+
+    const contactRef = db.collection("users").doc(patientUid)
+        .collection("emergency_contacts").doc(contactId.trim());
+    const invitationRef = db.collection("emergency_invitations")
+        .doc(contactId.trim());
+
+    return db.runTransaction(async (transaction) => {
+        const snap = await transaction.get(contactRef);
+        if (!snap.exists) throw new Error("Kontak tidak ditemukan.");
+        transaction.update(contactRef, {
+            priority: numericPriority,
+            updatedAt: FieldValue.serverTimestamp(),
+        });
+        transaction.update(invitationRef, {
+            priority: numericPriority,
+            updatedAt: FieldValue.serverTimestamp(),
+        });
+        return { success: true, message: "Prioritas kontak berhasil diperbarui." };
+    });
+}
+
+async function resendInvitation({ patientUid, contactId }) {
+    if (!patientUid || typeof patientUid !== "string") {
+        throw new Error("UID Patient tidak valid.");
+    }
+    if (!contactId || typeof contactId !== "string") {
+        throw new Error("ID kontak tidak valid.");
+    }
+
+    const contactRef = db.collection("users").doc(patientUid)
+        .collection("emergency_contacts").doc(contactId.trim());
+    const invitationRef = db.collection("emergency_invitations")
+        .doc(contactId.trim());
+    const expiresAt = Timestamp.fromDate(
+        new Date(Date.now() + 24 * 60 * 60 * 1000)
+    );
+
+    return db.runTransaction(async (transaction) => {
+        const contactSnap = await transaction.get(contactRef);
+        const invitationSnap = await transaction.get(invitationRef);
+        if (!contactSnap.exists || !invitationSnap.exists) {
+            throw new Error("Undangan atau kontak tidak ditemukan.");
+        }
+        const data = contactSnap.data();
+        if (data.status === "accepted") {
+            throw new Error("Kontak yang sudah aktif tidak perlu diundang ulang.");
+        }
+
+        const updateData = {
+            status: "pending",
+            isActive: false,
+            respondedAt: null,
+            invitedAt: FieldValue.serverTimestamp(),
+            expiresAt,
+            updatedAt: FieldValue.serverTimestamp(),
+        };
+        transaction.update(contactRef, updateData);
+        transaction.update(invitationRef, updateData);
+        return { success: true, message: "Undangan berhasil dikirim ulang." };
+    });
+}
+
 
 // ======================================================
 // 4. EXPORT FUNGSI
@@ -365,4 +520,8 @@ module.exports = {
     createInvitation,
     getPartnerInvitations,
     respondToInvitation,
+    updateContact,
+    setContactActive,
+    setContactPriority,
+    resendInvitation,
 };
