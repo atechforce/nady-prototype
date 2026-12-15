@@ -1,4 +1,5 @@
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../models/auth_session.dart';
@@ -28,6 +29,9 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
 
   bool _hide = true;
+  bool _isRegister = true;
+  bool _emailLoading = false;
+  bool _resetLoading = false;
   bool _googleLoading = false;
   String? _error;
 
@@ -38,17 +42,6 @@ class _LoginScreenState extends State<LoginScreen> {
     _email.dispose();
     _password.dispose();
     super.dispose();
-  }
-
-  // Mengisi akun demo secara otomatis.
-  void _fillDemo() {
-    final demo = AuthSession.demoFor(widget.role)!;
-
-    setState(() {
-      _email.text = demo.email;
-      _password.text = demo.password;
-      _error = null;
-    });
   }
 
   // Mengarahkan pengguna ke halaman utama sesuai peran.
@@ -64,24 +57,129 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  // Login menggunakan akun demo.
-  void _submit() {
+  // Login atau daftar menggunakan email & kata sandi.
+  Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final ok = AuthSession.login(
-      _email.text,
-      _password.text,
-      widget.role,
+    setState(() {
+      _emailLoading = true;
+      _error = null;
+    });
+
+    final email = _email.text.trim();
+    final password = _password.text;
+
+    try {
+      final user = _isRegister
+          ? await AuthService.registerWithEmail(email, password)
+          : await AuthService.signInWithEmail(email, password);
+
+      if (user == null) {
+        throw Exception('Akun Firebase tidak berhasil dibuat atau ditemukan.');
+      }
+
+      await _completeFirebaseLogin();
+
+      if (!mounted) return;
+      _enter();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = _isRegister
+            ? 'Pendaftaran gagal: ${_friendlyAuthError(e)}'
+            : 'Login gagal: ${_friendlyAuthError(e)}';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _emailLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _completeFirebaseLogin() async {
+    final role = _isPatient ? 'patient' : 'partner';
+    final profile = await UserProfileService().saveProfileAfterLogin(
+      role: role,
     );
 
-    if (!ok) {
+    AuthSession.loginExternal(
+      r: widget.role,
+      displayName: profile.name,
+      mail: profile.email,
+    );
+
+    UserProfile.current
+      ..uid = profile.uid
+      ..name = profile.name
+      ..email = profile.email
+      ..age = profile.age
+      ..medicalHistory = profile.medicalHistory
+      ..role = profile.role;
+  }
+
+  String _friendlyAuthError(Object error) {
+    final message = error.toString();
+    if (message.contains('email-already-in-use')) {
+      return 'Email sudah terdaftar. Silakan masuk.';
+    }
+    if (message.contains('invalid-credential') ||
+        message.contains('wrong-password') ||
+        message.contains('user-not-found')) {
+      return 'Email atau kata sandi salah.';
+    }
+    if (message.contains('weak-password')) {
+      return 'Kata sandi terlalu lemah.';
+    }
+    if (message.contains('network-request-failed')) {
+      return 'Tidak dapat terhubung ke layanan autentikasi.';
+    }
+    return message.replaceFirst('Exception: ', '');
+  }
+
+  Future<void> _forgotPassword() async {
+    final email = _email.text.trim();
+    if (email.isEmpty || !email.contains('@')) {
       setState(() {
-        _error = 'Email atau kata sandi salah untuk peran ini.';
+        _error = 'Masukkan email akun terlebih dahulu.';
       });
       return;
     }
 
-    _enter();
+    setState(() {
+      _resetLoading = true;
+      _error = null;
+    });
+
+    try {
+      await AuthService.sendPasswordResetEmail(email);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Link reset password sudah dikirim ke $email. Periksa inbox dan folder spam.',
+          ),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = switch (e.code) {
+          'user-not-found' => 'Email tersebut belum terdaftar.',
+          'invalid-email' => 'Format email tidak valid.',
+          'network-request-failed' =>
+            'Tidak dapat terhubung ke layanan Firebase.',
+          _ => 'Gagal mengirim link reset password. Coba lagi.',
+        };
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = _friendlyAuthError(e));
+    } finally {
+      if (mounted) setState(() => _resetLoading = false);
+    }
   }
 
   // Login Google sekaligus menyimpan profil ke Firestore.
@@ -147,12 +245,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final demo = AuthSession.demoFor(widget.role)!;
-
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _isPatient ? 'Login Pasien' : 'Login Partner',
+          _isRegister
+              ? (_isPatient ? 'Daftar Pasien' : 'Daftar Partner')
+              : (_isPatient ? 'Login Pasien' : 'Login Partner'),
         ),
       ),
       body: SingleChildScrollView(
@@ -163,9 +261,13 @@ class _LoginScreenState extends State<LoginScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _isPatient
-                    ? 'Masuk sebagai Pasien'
-                    : 'Masuk sebagai Partner',
+                _isRegister
+                    ? (_isPatient
+                        ? 'Buat akun Pasien'
+                        : 'Buat akun Partner')
+                    : (_isPatient
+                        ? 'Masuk sebagai Pasien'
+                        : 'Masuk sebagai Partner'),
                 style: const TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.bold,
@@ -268,6 +370,24 @@ class _LoginScreenState extends State<LoginScreen> {
                 },
               ),
 
+              if (!_isRegister) ...[
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: _emailLoading || _resetLoading
+                        ? null
+                        : _forgotPassword,
+                    child: _resetLoading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Lupa password?'),
+                  ),
+                ),
+              ],
+
               // Pesan error.
               if (_error != null) ...[
                 const SizedBox(height: 12),
@@ -281,49 +401,51 @@ class _LoginScreenState extends State<LoginScreen> {
 
               const SizedBox(height: 20),
 
-              // Tombol login demo.
+              // Tombol login / daftar email.
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: _submit,
-                  child: const Text('Masuk'),
+                  onPressed: _emailLoading ? null : _submit,
+                  child: _emailLoading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(_isRegister ? 'Daftar dengan Email' : 'Masuk'),
+                ),
+              ),
+
+              const SizedBox(height: 8),
+
+              Center(
+                child: TextButton(
+                  onPressed: _emailLoading
+                      ? null
+                      : () {
+                          setState(() {
+                            _isRegister = !_isRegister;
+                            _error = null;
+                          });
+                        },
+                  child: Text(
+                    _isRegister
+                        ? 'Sudah punya akun? Masuk'
+                        : 'Belum punya akun? Daftar dengan Email',
+                  ),
                 ),
               ),
 
               const SizedBox(height: 24),
 
-              // Informasi akun demo.
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  borderRadius: BorderRadius.circular(12),
+              if (_isRegister)
+                const Text(
+                  'Buat akun terlebih dahulu dengan email aktif. Setelah berhasil, akun ini dapat digunakan untuk login dan kata sandinya dapat diubah dari Profil.',
+                  style: TextStyle(color: Colors.black54),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Akun demo (prototype)',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-
-                    const SizedBox(height: 6),
-
-                    Text('Email: ${demo.email}'),
-                    Text('Kata sandi: ${demo.password}'),
-
-                    const SizedBox(height: 8),
-
-                    OutlinedButton(
-                      onPressed: _fillDemo,
-                      child: const Text('Isi otomatis'),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
         ),

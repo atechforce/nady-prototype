@@ -25,8 +25,8 @@ class UserProfileService {
         .doc(user.uid);
   }
 
-  // Menyimpan profil pengguna setelah login Google.
-  Future<UserProfile> saveGoogleProfile({
+  // Menyimpan profil pengguna setelah login atau registrasi Firebase.
+  Future<UserProfile> saveProfileAfterLogin({
     required String role,
   }) async {
     final user = _auth.currentUser;
@@ -85,6 +85,13 @@ class UserProfileService {
     }
 
     return getCurrentProfile();
+  }
+
+  // Dipertahankan agar pemanggil lama tetap kompatibel.
+  Future<UserProfile> saveGoogleProfile({
+    required String role,
+  }) {
+    return saveProfileAfterLogin(role: role);
   }
 
   // Menyimpan atau memperbarui profil secara manual.

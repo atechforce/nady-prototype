@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'education_screen.dart';
 import '../models/auth_session.dart';
 import 'login_screen.dart';
 import '../widgets/nady_logo.dart';
@@ -67,17 +68,27 @@ class RoleSelectionScreen extends StatelessWidget {
                     'Orang terdekat yang menerima peringatan dan membantu pasien.',
                 onTap: () => _open(context, UserRole.partner),
               ),
-              const SizedBox(height: 28),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Text(
-                  'Prototype: login memakai akun demo lokal. '
-                  'NaDy bukan alat diagnosis medis.',
-                  style: TextStyle(fontSize: 12),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const EducationScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.menu_book_rounded),
+                  label: const Text('Buka Edukasi Offline'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
                 ),
               ),
             ],

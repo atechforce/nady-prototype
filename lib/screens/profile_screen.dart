@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../services/auth_service.dart';
 import '../models/user_profile.dart';
 import 'subscription_screen.dart';
 
@@ -263,10 +264,183 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   label: const Text('Upgrade Paket Pro (24/7)'),
                 ),
               ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _showChangePasswordDialog,
+                  icon: const Icon(Icons.lock_reset_rounded),
+                  label: const Text('Ubah Kata Sandi'),
+                ),
+              ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Future<void> _showChangePasswordDialog() async {
+    if (!AuthService.hasPasswordProvider) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Akun Google tidak memiliki kata sandi NaDy. Gunakan pengaturan akun Google untuk mengubahnya.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (_) => const _ChangePasswordDialog(),
+    );
+
+    if (!mounted || changed != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Kata sandi berhasil diperbarui.'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  }
+}
+
+class _ChangePasswordDialog extends StatefulWidget {
+  const _ChangePasswordDialog();
+
+  @override
+  State<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _currentPassword = TextEditingController();
+  final _newPassword = TextEditingController();
+  final _confirmPassword = TextEditingController();
+
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _currentPassword.dispose();
+    _newPassword.dispose();
+    _confirmPassword.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate() || _saving) return;
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await AuthService.updatePassword(
+        currentPassword: _currentPassword.text,
+        newPassword: _newPassword.text,
+      );
+
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = switch (e.code) {
+          'wrong-password' || 'invalid-credential' =>
+            'Kata sandi saat ini salah.',
+          'weak-password' => 'Kata sandi baru terlalu lemah.',
+          'requires-recent-login' =>
+            'Sesi login sudah lama. Silakan login ulang lalu coba lagi.',
+          _ => 'Gagal mengubah kata sandi. Silakan coba lagi.',
+        };
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Gagal mengubah kata sandi. Silakan coba lagi.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Ubah Kata Sandi'),
+      content: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _currentPassword,
+                obscureText: true,
+                enabled: !_saving,
+                decoration: const InputDecoration(
+                  labelText: 'Kata sandi saat ini',
+                ),
+                validator: (value) => value == null || value.isEmpty
+                    ? 'Kata sandi saat ini wajib diisi'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _newPassword,
+                obscureText: true,
+                enabled: !_saving,
+                decoration: const InputDecoration(
+                  labelText: 'Kata sandi baru',
+                ),
+                validator: (value) => value == null || value.length < 6
+                    ? 'Minimal 6 karakter'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _confirmPassword,
+                obscureText: true,
+                enabled: !_saving,
+                decoration: const InputDecoration(
+                  labelText: 'Konfirmasi kata sandi',
+                ),
+                validator: (value) => value != _newPassword.text
+                    ? 'Kata sandi tidak cocok'
+                    : null,
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: const TextStyle(color: Colors.red),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Simpan'),
+        ),
+      ],
     );
   }
 }
