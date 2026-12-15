@@ -1004,13 +1004,7 @@ class _MonitoringScreenState extends State<MonitoringScreen> {
   Widget build(BuildContext context) {
     final bannerSensor = _active ? _sensorMode : _useSensors;
     return PopScope(
-      canPop: !_active,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _active) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-              content: Text('Akhiri sesi dulu sebelum kembali.')));
-        }
-      },
+      canPop: true,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Sesi Monitoring'),

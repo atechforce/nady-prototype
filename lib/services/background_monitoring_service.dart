@@ -35,6 +35,11 @@ class BackgroundMonitoringService {
     if (kIsWeb) return;
     init();
     try {
+      final perm =
+          await FlutterForegroundTask.checkNotificationPermission();
+      if (perm != NotificationPermission.granted) {
+        await FlutterForegroundTask.requestNotificationPermission();
+      }
       final isRunning = await FlutterForegroundTask.isRunningService;
       if (isRunning) return;
 
